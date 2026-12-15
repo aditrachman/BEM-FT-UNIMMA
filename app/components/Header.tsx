@@ -23,10 +23,16 @@ export default function Header() {
     document.body.classList.remove("menu-open");
   };
 
-  // Jangan sembunyikan navbar selama menu mobile terbuka
+  // Jangan sembunyikan navbar selama menu mobile terbuka + tutup pakai Escape
   useEffect(() => {
     isOpenRef.current = isOpen;
-    if (isOpen) document.body.classList.remove("nav-hide");
+    if (!isOpen) return;
+    document.body.classList.remove("nav-hide");
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") closeMenu();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [isOpen]);
 
   // Sembunyikan saat scroll turun, munculkan saat scroll naik sedikit
@@ -52,7 +58,7 @@ export default function Header() {
       <div className="header-module-scss-module__N7vucW__inner">
         <div className="header-module-scss-module__N7vucW__logo"><Link href="/"><Image src="/logo.png" alt="Logo BEM FT" width={447} height={559} loading="eager" /><span className="logo-text">BEM FT</span></Link></div>
         <div className="header-module-scss-module__N7vucW__mobile">
-          <div className="header-module-scss-module__N7vucW__trigger"><button aria-label="Menu Trigger" onClick={toggleMenu}><span className="header-module-scss-module__N7vucW__hamburger" aria-hidden="true"><span></span><span></span><span></span></span></button></div>
+          <div className="header-module-scss-module__N7vucW__trigger"><button type="button" aria-label="Menu navigasi" aria-expanded={isOpen} onClick={toggleMenu}><span className="header-module-scss-module__N7vucW__hamburger" aria-hidden="true"><span></span><span></span><span></span></span></button></div>
         </div>
         <div className="header-module-scss-module__N7vucW__nav">
           <div className="header-module-scss-module__N7vucW__dropdown">

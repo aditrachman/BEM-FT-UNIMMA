@@ -71,6 +71,11 @@ export async function POST(req: Request) {
 
   const form = await req.formData();
   const file = form.get("file");
+  const rawFolder = form.get("folder");
+  const folder =
+    rawFolder === "proker" || rawFolder === "info" || rawFolder === "pengurus"
+      ? rawFolder
+      : "pengurus";
   if (!(file instanceof File))
     return NextResponse.json({ error: "Field 'file' kosong." }, { status: 400 });
   if (!file.type.startsWith("image/"))
@@ -83,7 +88,7 @@ export async function POST(req: Request) {
 
   const namaAman = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 60);
   try {
-    const blob = await put(`pengurus/${Date.now()}-${namaAman}`, file, {
+    const blob = await put(`${folder}/${Date.now()}-${namaAman}`, file, {
       access: "public",
       addRandomSuffix: true,
       contentType: file.type,

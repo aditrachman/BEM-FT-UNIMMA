@@ -5,6 +5,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   onSnapshot,
   setDoc,
@@ -13,9 +14,10 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { ABS_GRACE_MIN } from "@/lib/konfig";
-import { fmtJam, csvUnduh, type Sesi, type AbsenRecord } from "@/lib/absen";
+import { fmtJam, csvUnduh, spDariAlpha, type Sesi, type AbsenRecord } from "@/lib/absen";
+import { FotoBuktiModal, type FotoBuktiPreview } from "@/app/components/FotoBuktiModal";
 
-type Anggota = { email: string; nama: string };
+type Anggota = { email: string; nama: string; createdAt?: Timestamp | null };
 
 const STATUS_LABEL: Record<string, string> = {
   hadir: "Hadir",
@@ -30,49 +32,65 @@ export function AbsensiPanel() {
   const [absAll, setAbsAll] = useState<AbsenRecord[]>([]);
   const [pilih, setPilih] = useState("");
   const [errs, setErrs] = useState("");
+  const [fotoModal, setFotoModal] = useState<FotoBuktiPreview | null>(null);
 
   const [sJudul, setSJudul] = useState("");
   const [sWaktu, setSWaktu] = useState("");
   useEffect(
     () =>
-      onSnapshot(collection(db!, "sesi"), (s) =>
-        setSesi(
-          s.docs
-            .map((x) => ({
-              id: x.id,
-              judul: (x.data().judul as string) ?? "(tanpa judul)",
-              mulai: (x.data().mulai as Sesi["mulai"]) ?? null,
-              status: (x.data().status as Sesi["status"]) ?? "buka",
-            }))
-            .sort((a, b) => (b.mulai?.seconds ?? 0) - (a.mulai?.seconds ?? 0)),
-        ),
+      onSnapshot(
+        collection(db!, "sesi"),
+        (s) =>
+          setSesi(
+            s.docs
+              .map((x) => ({
+                id: x.id,
+                judul: (x.data().judul as string) ?? "(tanpa judul)",
+                mulai: (x.data().mulai as Sesi["mulai"]) ?? null,
+                status: (x.data().status as Sesi["status"]) ?? "buka",
+              }))
+              .sort((a, b) => (b.mulai?.seconds ?? 0) - (a.mulai?.seconds ?? 0)),
+          ),
+        () => setErrs("Gagal memuat data sesi absensi."),
       ),
     [],
   );
   useEffect(
     () =>
-      onSnapshot(collection(db!, "anggota"), (s) =>
-        setAnggota(
-          s.docs
-            .map((x) => ({
-              email: x.id.trim().toLowerCase(),
-              nama: (x.data().nama as string) ?? x.id,
-            }))
-            .sort((a, b) => a.nama.localeCompare(b.nama)),
-        ),
+      onSnapshot(
+        collection(db!, "anggota"),
+        (s) =>
+          setAnggota(
+            s.docs
+              .map((x) => ({
+                email: x.id.trim().toLowerCase(),
+                nama: (x.data().nama as string) ?? x.id,
+                createdAt: (x.data().createdAt as Timestamp | undefined) ?? null,
+              }))
+              .sort((a, b) => a.nama.localeCompare(b.nama)),
+          ),
+        () => setErrs("Gagal memuat daftar anggota."),
       ),
     [],
   );
   useEffect(
     () =>
-      onSnapshot(collection(db!, "absensi"), (s) =>
-        setAbsAll(
-          s.docs.map((x) => {
+      onSnapshot(
+        collection(db!, "absensi"),
+        (s) => {
+          const seen = new Set<string>();
+          const list: AbsenRecord[] = [];
+          for (const x of s.docs) {
             const r = { id: x.id, ...(x.data() as object) } as AbsenRecord;
-            // legacy docs may hold mixed-case email; normalize so joins match
-            return { ...r, email: (r.email ?? "").trim().toLowerCase() };
-          }),
-        ),
+            const em = (r.email ?? "").trim().toLowerCase();
+            const key = `${r.sesiId}_${em}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            list.push({ ...r, email: em });
+          }
+          setAbsAll(list);
+        },
+        () => setErrs("Gagal memuat data absensi."),
       ),
     [],
   );
@@ -97,24 +115,21 @@ export function AbsensiPanel() {
     [sesi],
   );
 
-  function spDariAlpha(n: number): string {
-    if (n >= 5) return "SP 3";
-    if (n === 4) return "SP 2";
-    if (n === 3) return "SP 1";
-    return "-";
-  }
-
   const perAnggota = useMemo(() => {
     const map = new Map<
       string,
       { nama: string; hadir: number; telat: number; ijin: number; alpha: number; sp: string }
     >();
-    for (const a of anggota)
+    const anggotaSejak = new Map<string, number>();
+    for (const a of anggota) {
       map.set(a.email, { nama: a.nama, hadir: 0, telat: 0, ijin: 0, alpha: 0, sp: "-" });
+      if (a.createdAt?.seconds) anggotaSejak.set(a.email, a.createdAt.seconds);
+    }
 
-    // hitung dari record eksplisit
+    // hitung dari record eksplisit (abaikan record yang sesinya sudah dihapus)
     const hadirPerEmail = new Map<string, Set<string>>();
     for (const r of absAll) {
+      if (!sesiById[r.sesiId]) continue;
       const baris =
         map.get(r.email) ??
         { nama: r.nama || r.email, hadir: 0, telat: 0, ijin: 0, alpha: 0, sp: "-" };
@@ -127,12 +142,18 @@ export function AbsensiPanel() {
       hadirPerEmail.get(r.email)!.add(r.sesiId);
     }
 
-    // auto-alpha: sesi tutup tanpa record = alpha
-    const tutupIds = sesi.filter((s) => s.status === "tutup").map((s) => s.id);
+    // auto-alpha: sesi tutup tanpa record = alpha (kecuali sesi sebelum anggota bergabung)
+    const tutupSesi = sesi.filter((s) => s.status === "tutup");
     for (const [email, baris] of map) {
       const punya = hadirPerEmail.get(email) ?? new Set<string>();
+      const sejakSec = anggotaSejak.get(email) ?? 0;
       let auto = 0;
-      for (const id of tutupIds) if (!punya.has(id)) auto++;
+      for (const s of tutupSesi) {
+        if (punya.has(s.id)) continue;
+        const mulaiSec = s.mulai?.seconds ?? 0;
+        if (sejakSec && mulaiSec && mulaiSec < sejakSec) continue;
+        auto++;
+      }
       baris.alpha += auto;
       baris.sp = spDariAlpha(baris.alpha);
     }
@@ -143,7 +164,7 @@ export function AbsensiPanel() {
         b[1].hadir + b[1].telat - (a[1].hadir + a[1].telat) ||
         a[1].nama.localeCompare(b[1].nama),
     );
-  }, [anggota, absAll, sesi]);
+  }, [anggota, absAll, sesi, sesiById]);
 
   async function tambahSesiManual(e: FormEvent) {
     e.preventDefault();
@@ -198,6 +219,9 @@ export function AbsensiPanel() {
           nama: a.nama,
           status,
           masukJam: sudah?.masukJam ?? null,
+          ...(status !== "ijin"
+            ? { alasan: deleteField(), fotoBukti: deleteField() }
+            : {}),
         },
         { merge: true },
       );
@@ -209,7 +233,7 @@ export function AbsensiPanel() {
   function exportSesi() {
     if (!pilih) return setErrs("Pilih dulu sesinya.");
     const s = sesiById[pilih];
-    const rows: (string | number)[][] = [["nama", "email", "status", "masuk"]];
+    const rows: (string | number)[][] = [["nama", "email", "status", "masuk", "alasan", "foto_bukti"]];
     for (const a of anggota) {
       const r = absSesi.find((x) => x.email === a.email);
       rows.push([
@@ -217,6 +241,8 @@ export function AbsensiPanel() {
         a.email,
         r ? STATUS_LABEL[r.status] ?? r.status : "BELUM ABSEN",
         r?.masukJam ? fmtJam(r.masukJam) : "-",
+        r?.alasan ?? "",
+        r?.fotoBukti ? "Ada" : "-",
       ]);
     }
     csvUnduh(`absen-${(s?.judul ?? "sesi").replace(/\s+/g, "-")}.csv`, rows);
@@ -298,6 +324,24 @@ export function AbsensiPanel() {
                       {a.nama}
                       {r && !r.masukJam ? (
                         <em className="adm-note"> (manual)</em>
+                      ) : null}
+                      {r?.alasan ? (
+                        <div className="adm-alasan">Izin: {r.alasan}</div>
+                      ) : null}
+                      {r?.fotoBukti ? (
+                        <button
+                          type="button"
+                          className="adm-foto-btn"
+                          onClick={() =>
+                            setFotoModal({
+                              src: r.fotoBukti!,
+                              judul: `${a.nama} · ${s.judul}`,
+                              alasan: r.alasan,
+                            })
+                          }
+                        >
+                          Lihat foto bukti
+                        </button>
                       ) : null}
                     </td>
                     <td>
@@ -555,6 +599,7 @@ export function AbsensiPanel() {
           {!sesiTutup.length && <p className="adm-note">Belum ada riwayat. Sesi yang ditutup akan muncul di sini.</p>}
         </div>
       </div>
+      <FotoBuktiModal preview={fotoModal} onClose={() => setFotoModal(null)} />
     </>
   );
 }

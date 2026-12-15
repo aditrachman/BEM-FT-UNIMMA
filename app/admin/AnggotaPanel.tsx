@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { collection, deleteDoc, doc, onSnapshot, setDoc } from "firebase/firestore";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  serverTimestamp,
+  setDoc,
+} from "firebase/firestore";
 import { db } from "@/lib/firebase";
 
 type Anggota = {
@@ -23,18 +30,21 @@ export function AnggotaPanel() {
 
   useEffect(
     () =>
-      onSnapshot(collection(db!, "anggota"), (s) =>
-        setRows(
-          s.docs
-            .map((x) => ({
-              email: x.id,
-              nama: (x.data().nama as string) ?? "",
-              jabatan: (x.data().jabatan as string) ?? "",
-              departemen: (x.data().departemen as string) ?? "",
-              aktif: x.data().aktif !== false,
-            }))
-            .sort((a, b) => a.nama.localeCompare(b.nama)),
-        ),
+      onSnapshot(
+        collection(db!, "anggota"),
+        (s) =>
+          setRows(
+            s.docs
+              .map((x) => ({
+                email: x.id,
+                nama: (x.data().nama as string) ?? "",
+                jabatan: (x.data().jabatan as string) ?? "",
+                departemen: (x.data().departemen as string) ?? "",
+                aktif: x.data().aktif !== false,
+              }))
+              .sort((a, b) => a.nama.localeCompare(b.nama)),
+          ),
+        () => setErr("Gagal memuat daftar anggota."),
       ),
     [],
   );
@@ -45,14 +55,20 @@ export function AnggotaPanel() {
     setInfo("");
     const em = (editId || f.email).trim().toLowerCase();
     if (!em || !f.nama.trim()) return setErr("Email & nama wajib diisi.");
+    const sudahAda = !!editId || rows.some((r) => r.email === em);
     try {
-      await setDoc(doc(db!, "anggota", em), {
-        email: em,
-        nama: f.nama.trim(),
-        jabatan: f.jabatan.trim(),
-        departemen: f.departemen.trim(),
-        aktif: f.aktif,
-      });
+      await setDoc(
+        doc(db!, "anggota", em),
+        {
+          email: em,
+          nama: f.nama.trim(),
+          jabatan: f.jabatan.trim(),
+          departemen: f.departemen.trim(),
+          aktif: f.aktif,
+          ...(sudahAda ? {} : { createdAt: serverTimestamp() }),
+        },
+        { merge: true },
+      );
       setF({ ...empty });
       setEditId("");
       setInfo("Tersimpan ✓");
@@ -76,6 +92,7 @@ export function AnggotaPanel() {
       .split("\n")
       .map((l) => l.trim())
       .filter(Boolean);
+    const existing = new Set(rows.map((r) => r.email));
     let ok = 0;
     for (const l of baris) {
       const [em = "", nama = "", jabatan = "", departemen = ""] = l
@@ -84,13 +101,19 @@ export function AnggotaPanel() {
       const email = em.toLowerCase();
       if (!email.includes("@") || !nama) continue;
       try {
-        await setDoc(doc(db!, "anggota", email), {
-          email,
-          nama,
-          jabatan,
-          departemen,
-          aktif: true,
-        });
+        await setDoc(
+          doc(db!, "anggota", email),
+          {
+            email,
+            nama,
+            jabatan,
+            departemen,
+            aktif: true,
+            ...(existing.has(email) ? {} : { createdAt: serverTimestamp() }),
+          },
+          { merge: true },
+        );
+        existing.add(email);
         ok++;
       } catch {
         /* lewati yang gagal */
