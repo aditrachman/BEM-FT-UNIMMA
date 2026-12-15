@@ -62,6 +62,7 @@ export function AbsensiPanel() {
         (s) =>
           setAnggota(
             s.docs
+              .filter((x) => x.data().aktif !== false)
               .map((x) => ({
                 email: x.id.trim().toLowerCase(),
                 nama: (x.data().nama as string) ?? x.id,
@@ -126,13 +127,12 @@ export function AbsensiPanel() {
       if (a.createdAt?.seconds) anggotaSejak.set(a.email, a.createdAt.seconds);
     }
 
-    // hitung dari record eksplisit (abaikan record yang sesinya sudah dihapus)
+    // hitung dari record eksplisit milik anggota aktif saja (abaikan record yatim / sesi terhapus)
     const hadirPerEmail = new Map<string, Set<string>>();
     for (const r of absAll) {
       if (!sesiById[r.sesiId]) continue;
-      const baris =
-        map.get(r.email) ??
-        { nama: r.nama || r.email, hadir: 0, telat: 0, ijin: 0, alpha: 0, sp: "-" };
+      const baris = map.get(r.email);
+      if (!baris) continue;
       if (r.status === "hadir") baris.hadir++;
       else if (r.status === "telat") baris.telat++;
       else if (r.status === "ijin") baris.ijin++;
@@ -491,7 +491,7 @@ export function AbsensiPanel() {
           </button>
         </div>
         <p className="adm-cardsubtitle">
-          Alpha dihitung otomatis untuk sesi <b>tutup</b> tanpa absen · SP 1 di 3× alpha, SP 2 di 4×, SP 3 di ≥5×
+          Alpha dihitung otomatis untuk sesi <b>tutup</b> tanpa absen · SP 1 di 3× alpha, SP 2 di 6×, SP 3 di ≥9×
         </p>
         <div className="adm-rekap">
           <table>

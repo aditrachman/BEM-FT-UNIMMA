@@ -68,6 +68,10 @@ export default function AbsenPage() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [namaSaya, setNamaSaya] = useState("");
   const [anggotaSejak, setAnggotaSejak] = useState<Timestamp | null>(null);
+  const [anggotaStatus, setAnggotaStatus] = useState<
+    "loading" | "aktif" | "nonaktif" | "bukan" | "error"
+  >("loading");
+  const [isAdmin, setIsAdmin] = useState(false);
   const [sesi, setSesi] = useState<Sesi[]>([]);
   const [sesiTutup, setSesiTutup] = useState<Sesi[]>([]);
   const [sesiLoaded, setSesiLoaded] = useState(false);
@@ -93,6 +97,8 @@ export default function AbsenPage() {
     if (!auth) return;
     return onAuthStateChanged(auth, (u) => {
       setUser(u);
+      setAnggotaStatus("loading");
+      setIsAdmin(false);
       if (!u) {
         setNamaSaya("");
         setAnggotaSejak(null);
@@ -109,18 +115,38 @@ export default function AbsenPage() {
     });
   }, []);
 
-  // profil anggota (nama + tanggal bergabung) utk record absensi
+  // profil anggota (nama + tanggal bergabung + status aktif) & cek status admin
   useEffect(() => {
     const em = user?.email?.trim().toLowerCase();
     if (!db || !em) return;
-    getDoc(doc(db, "anggota", em.toLowerCase()))
-      .then((d) => {
-        if (d.exists()) {
-          setNamaSaya((d.data().nama as string) ?? "");
-          setAnggotaSejak((d.data().createdAt as Timestamp | undefined) ?? null);
+    let cancelled = false;
+
+    Promise.all([
+      getDoc(doc(db, "anggota", em)),
+      getDoc(doc(db, "admins", em)).catch(() => null),
+    ])
+      .then(([dAnggota, dAdmin]) => {
+        if (cancelled) return;
+        setIsAdmin(!!dAdmin?.exists());
+        if (dAnggota.exists()) {
+          const data = dAnggota.data();
+          setNamaSaya((data.nama as string) ?? "");
+          setAnggotaSejak((data.createdAt as Timestamp | undefined) ?? null);
+          setAnggotaStatus(data.aktif === true ? "aktif" : "nonaktif");
+        } else {
+          setNamaSaya("");
+          setAnggotaSejak(null);
+          setAnggotaStatus("bukan");
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (cancelled) return;
+        setAnggotaStatus("error");
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
 
   // sesi yang sedang buka & riwayat sesi tutup
@@ -145,8 +171,8 @@ export default function AbsenPage() {
         setSesiTutup(tutup);
         setSesiLoaded(true);
         setLoadErr("");
-        // ambil record saya utk tiap sesi (get diperbolehkan rules)
-        if (user?.email) {
+        // ambil record saya utk tiap sesi hanya jika anggota aktif
+        if (user?.email && anggotaStatus === "aktif") {
           const id = user.email.trim().toLowerCase();
           semua.forEach((sx) => {
             getDoc(doc(db!, "absensi", `${sx.id}_${id}`))
@@ -167,7 +193,7 @@ export default function AbsenPage() {
         setLoadErr("Gagal memuat daftar sesi. Muat ulang halaman atau coba lagi.");
       },
     );
-  }, [user]);
+  }, [user, anggotaStatus]);
 
   const rekapSaya = useMemo(() => {
     let hadir = 0;
@@ -485,7 +511,10 @@ export default function AbsenPage() {
     <div className="abs-page">
       <div className="abs-hero abs-hero--compact">
         <div className="abs-hero-row">
-          <Link className="abs-link" href="/">← Web utama</Link>
+          <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+            <Link className="abs-link" href="/">← Web utama</Link>
+            <Link className="abs-link" href="/kanban">Kanban</Link>
+          </div>
           <button className="abs-link" type="button" onClick={() => signOut(auth!)}>
             Keluar
           </button>
@@ -503,7 +532,49 @@ export default function AbsenPage() {
       {err && <p className="adm-err">{err}</p>}
       {loadErr && <p className="adm-err">{loadErr}</p>}
 
-      {!sesiLoaded ? (
+      {anggotaStatus === "loading" ? (
+        <div className="abs-kartu abs-kartu--empty" aria-live="polite">
+          <p>Memeriksa status keanggotaan…</p>
+        </div>
+      ) : anggotaStatus === "error" ? (
+        <div className="abs-kartu abs-kartu--empty">
+          <p className="adm-err">Gagal memeriksa status keanggotaan. Muat ulang halaman atau coba lagi.</p>
+        </div>
+      ) : anggotaStatus !== "aktif" ? (
+        <div className="abs-kartu abs-kartu--empty">
+          <div className="abs-empty-icon" aria-hidden="true">
+            {isAdmin ? "🛡️" : "ℹ️"}
+          </div>
+          <h3>
+            {isAdmin
+              ? "Akun Admin (Tidak Wajib Absen)"
+              : anggotaStatus === "nonaktif"
+                ? "Status Anggota Non-Aktif"
+                : "Belum Terdaftar sebagai Anggota"}
+          </h3>
+          <p>
+            {isAdmin
+              ? `Akun ${user.email} merupakan akun admin dan tidak terdaftar sebagai anggota aktif, sehingga tidak wajib absen dan tidak dikenakan Alpha/SP.`
+              : anggotaStatus === "nonaktif"
+                ? `Akun ${user.email} sedang berstatus non-aktif, sehingga tidak diwajibkan absen dan tidak dikenakan Alpha/SP.`
+                : `Email ${user.email} belum terdaftar sebagai anggota aktif, sehingga tidak diwajibkan absen dan tidak dikenakan Alpha/SP.`}
+          </p>
+          <div className="abs-actions" style={{ justifyContent: "center", marginTop: 12 }}>
+            {isAdmin && (
+              <Link href="/admin" className="adm-btn">
+                Buka Panel Admin
+              </Link>
+            )}
+            <button
+              type="button"
+              className="adm-btn ghost"
+              onClick={() => signOut(auth!)}
+            >
+              Keluar &amp; ganti akun
+            </button>
+          </div>
+        </div>
+      ) : !sesiLoaded ? (
         <div className="abs-kartu abs-kartu--empty" aria-live="polite">
           <p>Memuat sesi absensi…</p>
         </div>
@@ -698,7 +769,7 @@ export default function AbsenPage() {
       )}
       <FotoBuktiModal preview={fotoModal} onClose={() => setFotoModal(null)} />
 
-      {sesiLoaded && (sesiTutup.length > 0 || rekapSaya.hadir + rekapSaya.telat + rekapSaya.ijin + rekapSaya.alpha > 0) && (
+      {anggotaStatus === "aktif" && sesiLoaded && (sesiTutup.length > 0 || rekapSaya.hadir + rekapSaya.telat + rekapSaya.ijin + rekapSaya.alpha > 0) && (
         <section className="abs-kartu abs-riwayat" aria-label="Riwayat kehadiran">
           <div className="abs-sesi-head">
             <h2>Riwayat &amp; Rekap Saya</h2>

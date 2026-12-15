@@ -69,7 +69,10 @@ service cloud.firestore {
     // hanya kalo dia anggota aktif; update cuma boleh ngisi jam keluar;
     // record punya sendiri boleh di-get, tapi nggak bisa ngelist punya orang.
     match /absensi/{doc} {
-      allow get: if request.auth != null && resource.data.email == request.auth.token.email;
+      allow get: if isAdmin() || (
+        request.auth != null
+        && (resource == null || resource.data.email == request.auth.token.email)
+      );
       allow list: if isAdmin();
       allow create: if isAdmin() || (
         request.auth != null
@@ -100,6 +103,36 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["keluarJam"])
       );
       allow delete: if isAdmin();
+    }
+
+    // ---------- KANBAN TUGAS (judul oleh admin, tugas terbuka tanpa login) ----------
+    match /kanban_boards/{doc} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /kanban/{doc} {
+      allow read: if true;
+      allow create, update: if request.resource.data.judul is string
+                             && request.resource.data.judul.size() >= 1
+                             && request.resource.data.judul.size() <= 140
+                             && request.resource.data.status in ["todo", "doing", "done"]
+                             && (!("boardId" in request.resource.data)
+                                 || (request.resource.data.boardId is string
+                                     && request.resource.data.boardId.size() <= 80))
+                             && (!("sie" in request.resource.data)
+                                 || (request.resource.data.sie is string
+                                     && request.resource.data.sie.size() <= 60))
+                             && (!("catatan" in request.resource.data)
+                                 || (request.resource.data.catatan is string
+                                     && request.resource.data.catatan.size() <= 500))
+                             && (!("pic" in request.resource.data)
+                                 || (request.resource.data.pic is string
+                                     && request.resource.data.pic.size() <= 80))
+                             && (!("deadline" in request.resource.data)
+                                 || (request.resource.data.deadline is string
+                                     && request.resource.data.deadline.size() <= 20));
+      allow delete: if true;
     }
   }
 }

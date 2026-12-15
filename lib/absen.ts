@@ -91,9 +91,9 @@ export function statusKehadiran(
 }
 
 export function spDariAlpha(n: number): string {
-  if (n >= 5) return "SP 3";
-  if (n === 4) return "SP 2";
-  if (n === 3) return "SP 1";
+  if (n >= 9) return "SP 3";
+  if (n >= 6) return "SP 2";
+  if (n >= 3) return "SP 1";
   return "-";
 }
 

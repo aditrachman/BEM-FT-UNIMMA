@@ -18,14 +18,15 @@ import { PengurusPanel } from "./PengurusPanel";
 import { VisiMisiPanel } from "./VisiMisiPanel";
 import { AbsensiPanel } from "./AbsensiPanel";
 import { AspirasiPanel } from "./AspirasiPanel";
+import { KanbanPanel } from "./KanbanPanel";
 
-type MenuTab = "proker" | "info" | "pengurus" | "visimisi" | "anggota" | "absensi" | "aspirasi";
+type MenuTab = "proker" | "info" | "pengurus" | "visimisi" | "anggota" | "absensi" | "kanban" | "aspirasi";
 
 export default function AdminPage() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [tab, setTab] = useState<MenuTab>(() => {
     if (typeof window === "undefined") return "proker";
-    const valid: MenuTab[] = ["proker", "info", "pengurus", "visimisi", "anggota", "absensi", "aspirasi"];
+    const valid: MenuTab[] = ["proker", "info", "pengurus", "visimisi", "anggota", "absensi", "kanban", "aspirasi"];
     try {
       const q = new URLSearchParams(window.location.search).get("tab") as MenuTab | null;
       if (q && valid.includes(q)) return q;
@@ -93,6 +94,9 @@ export default function AdminPage() {
           <Link className="adm-link" href="/">
             &larr; Lihat situs
           </Link>
+          <Link className="adm-link" href="/kanban">
+            Kanban
+          </Link>
           <span className="adm-mail">{user.email}</span>
           <button
             className="adm-btn small ghost"
@@ -148,6 +152,13 @@ export default function AdminPage() {
         </button>
         <button
           type="button"
+          className={"adm-tab" + (tab === "kanban" ? " on" : "")}
+          onClick={() => setTab("kanban")}
+        >
+          Kanban
+        </button>
+        <button
+          type="button"
           className={"adm-tab" + (tab === "aspirasi" ? " on" : "")}
           onClick={() => setTab("aspirasi")}
         >
@@ -165,6 +176,8 @@ export default function AdminPage() {
         <AnggotaPanel />
       ) : tab === "absensi" ? (
         <AbsensiPanel />
+      ) : tab === "kanban" ? (
+        <KanbanPanel />
       ) : tab === "aspirasi" ? (
         <AspirasiPanel />
       ) : null}
