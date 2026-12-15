@@ -10,9 +10,9 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { auth } from "@/lib/firebase-auth";
 import { imageUrlTampil } from "@/lib/imageUrl";
 import { PERIODE_AKTIF } from "@/lib/konfig";
+import { uploadFotoAdmin } from "@/lib/uploadFoto";
 
 type Pengurus = {
   id: string;
@@ -34,20 +34,6 @@ const emptyForm: Pengurus = {
   periode: PERIODE_AKTIF,
 };
 
-async function uploadFoto(file: File): Promise<string> {
-  const token = await auth!.currentUser!.getIdToken();
-  const fd = new FormData();
-  fd.append("file", file);
-  const r = await fetch("/api/upload-foto-pengurus", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-    body: fd,
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error ?? `Upload gagal (${r.status})`);
-  return j.url as string;
-}
-
 export function PengurusPanel() {
   const [rows, setRows] = useState<Pengurus[]>([]);
   const [periodeFilter, setPeriodeFilter] = useState(PERIODE_AKTIF);
@@ -65,18 +51,21 @@ export function PengurusPanel() {
 
   useEffect(
     () =>
-      onSnapshot(collection(db!, "pengurus"), (s) =>
-        setRows(
-          s.docs.map((x) => ({
-            id: x.id,
-            nama: (x.data().nama as string) ?? "",
-            jabatan: (x.data().jabatan as string) ?? "",
-            departemen: (x.data().departemen as string) ?? "",
-            foto_url: (x.data().foto_url as string) ?? "",
-            urutan: Number(x.data().urutan ?? 99),
-            periode: (x.data().periode as string) ?? PERIODE_AKTIF,
-          })),
-        ),
+      onSnapshot(
+        collection(db!, "pengurus"),
+        (s) =>
+          setRows(
+            s.docs.map((x) => ({
+              id: x.id,
+              nama: (x.data().nama as string) ?? "",
+              jabatan: (x.data().jabatan as string) ?? "",
+              departemen: (x.data().departemen as string) ?? "",
+              foto_url: (x.data().foto_url as string) ?? "",
+              urutan: Number(x.data().urutan ?? 99),
+              periode: (x.data().periode as string) ?? PERIODE_AKTIF,
+            })),
+          ),
+        () => setErr("Gagal memuat data pengurus."),
       ),
     [],
   );
@@ -108,7 +97,7 @@ export function PengurusPanel() {
     setBusy(true);
     try {
       let foto_url = f.foto_url;
-      if (file) foto_url = await uploadFoto(file);
+      if (file) foto_url = await uploadFotoAdmin(file, "pengurus");
       const payload = {
         nama: f.nama.trim(),
         jabatan: f.jabatan.trim(),

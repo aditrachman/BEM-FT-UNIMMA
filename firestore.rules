@@ -75,8 +75,22 @@ service cloud.firestore {
         request.auth != null
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.sesiId is string
+        && doc == request.resource.data.sesiId + "_" + request.auth.token.email
         && request.resource.data.status in ["hadir", "telat", "ijin", "alpha"]
         && request.resource.data.masukJam is timestamp
+        && (!("alasan" in request.resource.data)
+            || (request.resource.data.alasan is string
+                && request.resource.data.alasan.size() <= 300))
+        && (!("fotoBukti" in request.resource.data)
+            || (request.resource.data.fotoBukti is string
+                && request.resource.data.fotoBukti.matches("^data:image/(jpeg|png|webp);base64,.*")
+                && request.resource.data.fotoBukti.size() <= 400000))
+        && (request.resource.data.status != "ijin"
+            || ("alasan" in request.resource.data
+                && request.resource.data.alasan is string
+                && request.resource.data.alasan.size() >= 3
+                && "fotoBukti" in request.resource.data
+                && request.resource.data.fotoBukti is string))
         && get(/databases/$(database)/documents/anggota/$(request.auth.token.email)).data.aktif == true
         && get(/databases/$(database)/documents/sesi/$(request.resource.data.sesiId)).data.status == "buka"
       );

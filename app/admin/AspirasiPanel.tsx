@@ -24,16 +24,25 @@ interface AspirasiData {
 export function AspirasiPanel() {
   const [items, setItems] = useState<AspirasiData[]>([]);
   const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
 
   useEffect(() => {
     if (!db) return;
     const q = query(collection(db, "aspirasi"), orderBy("createdAt", "desc"));
-    return onSnapshot(q, (snapshot) => {
-      setItems(
-        snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as AspirasiData)
-      );
-      setLoading(false);
-    });
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        setItems(
+          snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as AspirasiData),
+        );
+        setErr("");
+        setLoading(false);
+      },
+      () => {
+        setErr("Gagal memuat aspirasi. Periksa koneksi atau aturan Firestore.");
+        setLoading(false);
+      },
+    );
   }, []);
 
   async function updateStatus(id: string, newStatus: string) {
@@ -55,6 +64,7 @@ export function AspirasiPanel() {
   }
 
   if (loading) return <p className="adm-note">Memuat aspirasi...</p>;
+  if (err) return <p className="adm-err">{err}</p>;
 
   return (
     <div className="adm-card">

@@ -10,10 +10,9 @@ import {
   Timestamp,
   updateDoc,
 } from "firebase/firestore";
-import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { db } from "@/lib/firebase";
-import { storage } from "@/lib/firebase-auth";
 import { imageUrlTampil } from "@/lib/imageUrl";
+import { uploadFotoAdmin } from "@/lib/uploadFoto";
 
 const toLocal = (d: Date) => {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -51,18 +50,21 @@ export function KoleksiPanel({ koleksi }: { koleksi: Koleksi }) {
 
   useEffect(
     () =>
-      onSnapshot(collection(db!, koleksi), (s) =>
-        setRows(
-          s.docs
-            .map((x) => ({ id: x.id, d: x.data() as Record<string, unknown> }))
-            .sort(
-              (a, b) =>
-                ((b.d.tanggal as { seconds?: number })?.seconds ?? -1) -
-                ((a.d.tanggal as { seconds?: number })?.seconds ?? -1),
-            ),
+      onSnapshot(
+        collection(db!, koleksi),
+        (s) =>
+          setRows(
+            s.docs
+              .map((x) => ({ id: x.id, d: x.data() as Record<string, unknown> }))
+              .sort(
+                (a, b) =>
+                  ((b.d.tanggal as { seconds?: number })?.seconds ?? -1) -
+                  ((a.d.tanggal as { seconds?: number })?.seconds ?? -1),
+              ),
           ),
+        () => setErr(`Gagal memuat daftar ${label}.`),
       ),
-    [koleksi],
+    [koleksi, label],
   );
 
   const set = (k: keyof typeof emptyForm, v: string) =>
@@ -88,13 +90,8 @@ export function KoleksiPanel({ koleksi }: { koleksi: Koleksi }) {
     setBusy(true);
     try {
       let gambar = f.gambar;
-      if (file && storage) {
-        const r = ref(
-          storage,
-          `${koleksi}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`,
-        );
-        await uploadBytes(r, file);
-        gambar = await getDownloadURL(r);
+      if (file) {
+        gambar = await uploadFotoAdmin(file, koleksi);
       }
       const payload = {
         judul: f.judul,
@@ -209,7 +206,7 @@ export function KoleksiPanel({ koleksi }: { koleksi: Koleksi }) {
             />
           </label>
           <label>
-            atau upload (opsional, butuh Firebase Storage aktif)
+            atau upload (maks 5 MB)
             <input
               type="file"
               accept="image/*"

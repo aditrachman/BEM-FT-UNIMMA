@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   onAuthStateChanged,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   type User,
@@ -177,10 +178,12 @@ function Login() {
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
+  const [info, setInfo] = useState("");
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setErr("");
+    setInfo("");
     try {
       await signInWithEmailAndPassword(
         auth!,
@@ -191,6 +194,21 @@ function Login() {
       setErr(
         "Gagal login: pastikan email/password benar dan akun sudah dibuat di menu Authentication.",
       );
+    }
+  }
+
+  async function lupaPw() {
+    setErr("");
+    setInfo("");
+    const em = email.trim().toLowerCase();
+    if (!em || !em.includes("@")) {
+      return setErr("Masukkan email admin dulu untuk reset password.");
+    }
+    try {
+      await sendPasswordResetEmail(auth!, em);
+      setInfo("Link reset password sudah dikirim ke email tersebut.");
+    } catch {
+      setErr("Gagal mengirim email reset.");
     }
   }
 
@@ -229,10 +247,21 @@ function Login() {
           />
         </label>
         {err && <p className="adm-err" style={{ margin: 0 }}>{err}</p>}
+        {info && <p className="adm-note" style={{ margin: 0 }}>{info}</p>}
         <button className="adm-btn full abs-cta" type="submit" style={{ justifyContent: "center" }}>
           <span>Masuk</span>
           <span aria-hidden>→</span>
         </button>
+        <div style={{ textAlign: "center" }}>
+          <button
+            type="button"
+            className="abs-link"
+            style={{ fontSize: 13 }}
+            onClick={lupaPw}
+          >
+            Lupa password?
+          </button>
+        </div>
       </form>
     </div>
   );
