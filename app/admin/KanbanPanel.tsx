@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   addDoc,
@@ -54,6 +54,17 @@ export function KanbanPanel() {
   const [err, setErr] = useState("");
   const [info, setInfo] = useState("");
   const [copiedId, setCopiedId] = useState("");
+  const autoEditedBoardRef = useRef(false);
+
+  function loadBoardToForm(b: KanbanBoard) {
+    setEditId(b.id);
+    setJudul(b.judul);
+    setSieText(b.sieList.join("\n"));
+    setSieMembers(b.sieMembers);
+    setAktif(b.aktif);
+    setErr("");
+    setInfo("");
+  }
 
   useEffect(() => {
     if (!db) return;
@@ -78,6 +89,14 @@ export function KanbanPanel() {
           })
           .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
         setBoards(list);
+        if (!autoEditedBoardRef.current && typeof window !== "undefined") {
+          const targetBoardId = new URLSearchParams(window.location.search).get("board");
+          const target = targetBoardId ? list.find((b) => b.id === targetBoardId) : undefined;
+          if (target) {
+            autoEditedBoardRef.current = true;
+            loadBoardToForm(target);
+          }
+        }
       },
       () => setErr("Gagal memuat daftar papan Kanban."),
     );
@@ -426,16 +445,11 @@ export function KanbanPanel() {
                     type="button"
                     className="adm-btn small ghost"
                     onClick={() => {
-                      setEditId(b.id);
-                      setJudul(b.judul);
-                      setSieText(b.sieList.join("\n"));
-                      setSieMembers(b.sieMembers);
-                      setAktif(b.aktif);
-                      setErr("");
-                      setInfo("");
+                      loadBoardToForm(b);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
                     }}
                   >
-                    Edit
+                    Edit &amp; Anggota Sie
                   </button>
                   <button
                     type="button"

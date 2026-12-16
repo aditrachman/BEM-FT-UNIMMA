@@ -483,6 +483,20 @@ export default function KanbanPage() {
     return map;
   }, [filteredTasks]);
 
+  const displayedSieList = useMemo(
+    () => (filterSie ? sieList.filter((s) => s === filterSie) : sieList),
+    [filterSie, sieList],
+  );
+
+  const displayedSieMembersCount = useMemo(
+    () =>
+      displayedSieList.reduce(
+        (acc, sie) => acc + (activeBoard.sieMembers[sie]?.length ?? 0),
+        0,
+      ),
+    [displayedSieList, activeBoard.sieMembers],
+  );
+
   const totalSieMembersCount = useMemo(
     () =>
       sieList.reduce(
@@ -974,11 +988,22 @@ export default function KanbanPage() {
           <aside className="kb-members-panel" aria-label="Anggota tiap sie">
             <div className="kb-members-head">
               <div>
-                <h2>Anggota Tiap Sie</h2>
-                <p>Klik anggota atau sie untuk filter tugas</p>
+                <h2>{filterSie ? `Anggota ${filterSie}` : "Anggota Tiap Sie"}</h2>
+                <p>
+                  {filterSie
+                    ? "Klik sie untuk kembali tampilkan semua"
+                    : "Klik anggota atau sie untuk filter tugas"}
+                </p>
               </div>
-              <Link className="abs-link" href="/admin?tab=kanban">
-                Atur
+              <Link
+                className="abs-link"
+                href={
+                  activeBoard.id === "_default"
+                    ? "/admin?tab=kanban"
+                    : `/admin?tab=kanban&board=${encodeURIComponent(activeBoard.id)}`
+                }
+              >
+                Atur di Admin
               </Link>
             </div>
 
@@ -989,13 +1014,15 @@ export default function KanbanPage() {
               onClick={() => setMembersOpenMobile((v) => !v)}
             >
               <span>
-                Anggota Tiap Sie ({totalSieMembersCount > 0 ? `${totalSieMembersCount} orang` : `${sieList.length} sie`})
+                {filterSie
+                  ? `Anggota ${filterSie} (${displayedSieMembersCount} orang)`
+                  : `Anggota Tiap Sie (${totalSieMembersCount > 0 ? `${totalSieMembersCount} orang` : `${sieList.length} sie`})`}
               </span>
               <span>{membersOpenMobile ? "Tutup" : "Lihat"}</span>
             </button>
 
             <div className={`kb-members-body ${membersOpenMobile ? "is-open" : ""}`}>
-              {sieList.map((sie) => {
+              {displayedSieList.map((sie) => {
                 const members = activeBoard.sieMembers[sie] ?? [];
                 const badgeStyle = sieColor(sie, sieList);
                 const isSelected = filterSie === sie;
