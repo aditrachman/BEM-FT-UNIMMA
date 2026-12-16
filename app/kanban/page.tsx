@@ -16,7 +16,6 @@ import {
 } from "firebase/firestore";
 import {
   onAuthStateChanged,
-  signInWithEmailAndPassword,
   signOut,
   type User,
 } from "firebase/auth";
@@ -120,10 +119,6 @@ function sortTasks(a: KanbanTask, b: KanbanTask): number {
 export default function KanbanPage() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [member, setMember] = useState<{ nama: string; admin: boolean } | null | undefined>(undefined);
-  const [email, setEmail] = useState("");
-  const [sand, setSand] = useState("");
-  const [loginErr, setLoginErr] = useState("");
-  const [loginBusy, setLoginBusy] = useState(false);
 
   const [boards, setBoards] = useState<KanbanBoard[]>([]);
   const [boardsLoaded, setBoardsLoaded] = useState(false);
@@ -786,21 +781,6 @@ export default function KanbanPage() {
     }
   }
 
-  async function loginSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!auth) return;
-    setLoginErr("");
-    setLoginBusy(true);
-    try {
-      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), sand);
-      setSand("");
-    } catch {
-      setLoginErr("Email atau password salah.");
-    } finally {
-      setLoginBusy(false);
-    }
-  }
-
   const showNotifBox =
     loaded && (notifPanelOpen || (urgentTasks.length > 0 && !notifDismissed));
 
@@ -832,54 +812,21 @@ export default function KanbanPage() {
             <Link className="abs-link" href="/">
               ← Web utama
             </Link>
-            <Link className="abs-link" href="/absen">
-              Absensi
-            </Link>
           </div>
         </header>
-        <div className="abs-kartu abs-kartu--login">
-          <div className="adm-col">
-            <h1>Masuk untuk membuka Kanban</h1>
-            <p className="adm-note" style={{ margin: 0 }}>
-              Kanban hanya untuk anggota BEM FT. Pakai akun yang sama dengan
-              halaman Absensi.
-            </p>
-          </div>
-          <form onSubmit={loginSubmit} className="adm-col">
-            <label>
-              Email
-              <input
-                className="adm-in"
-                type="email"
-                required
-                autoComplete="username"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </label>
-            <label>
-              Password
-              <input
-                className="adm-in"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={sand}
-                onChange={(e) => setSand(e.target.value)}
-              />
-            </label>
-            {loginErr && <p className="adm-err">{loginErr}</p>}
-            <button className="adm-btn full" disabled={loginBusy}>
-              {loginBusy ? "Memproses…" : "Masuk"}
-            </button>
-            <p className="adm-note" style={{ textAlign: "center", margin: 0 }}>
-              Belum punya akun? Daftar di{" "}
-              <Link className="abs-link" href="/absen">
-                halaman Absensi
-              </Link>
-              .
-            </p>
-          </form>
+        <div className="abs-kartu abs-kartu--empty">
+          <h3>Kanban khusus anggota</h3>
+          <p className="adm-note" style={{ margin: 0 }}>
+            Masuk sekali di halaman Absensi. Setelah itu Kanban langsung
+            terbuka, tidak perlu login lagi.
+          </p>
+          <Link
+            className="adm-btn full"
+            href="/absen"
+            style={{ display: "flex", alignItems: "center", textDecoration: "none" }}
+          >
+            Masuk lewat Absensi
+          </Link>
         </div>
       </div>
     );
