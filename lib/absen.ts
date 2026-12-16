@@ -19,6 +19,7 @@ export type AbsenRecord = {
   keluarJam: Timestamp | null;
   alasan?: string;
   fotoBukti?: string;
+  autoAlpha?: boolean;
 };
 
 const MAX_INPUT_BYTES = 10 * 1024 * 1024;

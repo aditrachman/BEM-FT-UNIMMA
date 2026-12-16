@@ -80,3 +80,85 @@ export function sieColor(sie: string, list: string[]): { bg: string; border: str
   }
   return SIE_COLOR_PALETTE[Math.abs(hash) % SIE_COLOR_PALETTE.length];
 }
+
+/** Tugas dianggap mendekati deadline mulai H-1 (1 hari sebelum jatuh tempo) */
+export const KANBAN_DEADLINE_SOON_DAYS = 1;
+
+export type DeadlineLevel = "overdue" | "today" | "soon" | "normal";
+
+export type DeadlineStatus = {
+  level: DeadlineLevel;
+  diffDays: number;
+  shortLabel: string;
+  detailLabel: string;
+};
+
+/** Format tanggal lokal YYYY-MM-DD */
+export function localDateIso(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/** Selisih hari (deadline - hari ini) berbasis tanggal lokal; null jika format tidak valid */
+export function diffHariDeadline(
+  deadlineIso: string,
+  now: Date = new Date(),
+): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(deadlineIso.trim());
+  if (!match) return null;
+  const [, y, m, d] = match.map(Number);
+  const target = new Date(y, m - 1, d);
+  if (
+    target.getFullYear() !== y ||
+    target.getMonth() !== m - 1 ||
+    target.getDate() !== d
+  ) {
+    return null;
+  }
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((target.getTime() - today.getTime()) / 86_400_000);
+}
+
+/** Klasifikasi urgensi deadline untuk tugas yang belum selesai */
+export function statusDeadlineTask(
+  task: Pick<KanbanTask, "deadline" | "status">,
+  now: Date = new Date(),
+): DeadlineStatus | null {
+  if (task.status === "done" || !task.deadline) return null;
+  const diffDays = diffHariDeadline(task.deadline, now);
+  if (diffDays === null) return null;
+
+  if (diffDays < 0) {
+    const telat = Math.abs(diffDays);
+    return {
+      level: "overdue",
+      diffDays,
+      shortLabel: "Terlambat",
+      detailLabel: `Terlambat ${telat} hari`,
+    };
+  }
+  if (diffDays === 0) {
+    return {
+      level: "today",
+      diffDays,
+      shortLabel: "Hari ini",
+      detailLabel: "Jatuh tempo hari ini",
+    };
+  }
+  if (diffDays <= KANBAN_DEADLINE_SOON_DAYS) {
+    return {
+      level: "soon",
+      diffDays,
+      shortLabel: "Besok (H-1)",
+      detailLabel: "Besok (H-1)",
+    };
+  }
+  return {
+    level: "normal",
+    diffDays,
+    shortLabel: "",
+    detailLabel: "",
+  };
+}

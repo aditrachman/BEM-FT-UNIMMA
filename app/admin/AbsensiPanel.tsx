@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   addDoc,
   collection,
@@ -11,6 +11,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  writeBatch,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { ABS_AUTO_TUTUP_MIN, ABS_GRACE_MIN } from "@/lib/konfig";
@@ -37,10 +38,19 @@ const STATUS_LABEL: Record<string, string> = {
   alpha: "Alpha",
 };
 
+function sebelumAnggotaGabung(a: Anggota, s: Sesi): boolean {
+  const sejakSec = a.createdAt?.seconds ?? 0;
+  const mulaiSec = s.mulai?.seconds ?? 0;
+  return !!(sejakSec && mulaiSec && mulaiSec < sejakSec);
+}
+
 export function AbsensiPanel() {
   const [sesi, setSesi] = useState<Sesi[]>([]);
   const [anggota, setAnggota] = useState<Anggota[]>([]);
   const [absAll, setAbsAll] = useState<AbsenRecord[]>([]);
+  const [sesiLoaded, setSesiLoaded] = useState(false);
+  const [anggotaLoaded, setAnggotaLoaded] = useState(false);
+  const [absLoaded, setAbsLoaded] = useState(false);
   const [pilih, setPilih] = useState("");
   const [errs, setErrs] = useState("");
   const [fotoModal, setFotoModal] = useState<FotoBuktiPreview | null>(null);
@@ -48,6 +58,7 @@ export function AbsensiPanel() {
   const [sJudul, setSJudul] = useState("");
   const [sWaktu, setSWaktu] = useState("");
   const [sekarang, setSekarang] = useState(() => new Date());
+  const syncingAlphaRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const segarkan = () => setSekarang(new Date());
@@ -75,7 +86,7 @@ export function AbsensiPanel() {
     () =>
       onSnapshot(
         collection(db!, "sesi"),
-        (s) =>
+        (s) => {
           setSesi(
             s.docs
               .map((x) => ({
@@ -86,7 +97,9 @@ export function AbsensiPanel() {
                 bukaManual: x.data().bukaManual === true,
               }))
               .sort((a, b) => (b.mulai?.seconds ?? 0) - (a.mulai?.seconds ?? 0)),
-          ),
+          );
+          setSesiLoaded(true);
+        },
         () => setErrs("Gagal memuat data sesi absensi."),
       ),
     [],
@@ -95,7 +108,7 @@ export function AbsensiPanel() {
     () =>
       onSnapshot(
         collection(db!, "anggota"),
-        (s) =>
+        (s) => {
           setAnggota(
             s.docs
               .filter((x) => x.data().aktif !== false)
@@ -105,7 +118,9 @@ export function AbsensiPanel() {
                 createdAt: (x.data().createdAt as Timestamp | undefined) ?? null,
               }))
               .sort((a, b) => a.nama.localeCompare(b.nama)),
-          ),
+          );
+          setAnggotaLoaded(true);
+        },
         () => setErrs("Gagal memuat daftar anggota."),
       ),
     [],
@@ -126,11 +141,65 @@ export function AbsensiPanel() {
             list.push({ ...r, email: em });
           }
           setAbsAll(list);
+          setAbsLoaded(true);
         },
         () => setErrs("Gagal memuat data absensi."),
       ),
     [],
   );
+  // sinkronkan record alpha otomatis ke Firestore saat sesi sudah tutup (>60 mnt / manual)
+  useEffect(() => {
+    if (!db || !sesiLoaded || !anggotaLoaded || !absLoaded || !anggota.length) {
+      return;
+    }
+
+    const existingKeys = new Set(absAll.map((r) => `${r.sesiId}_${r.email}`));
+    const pending: { key: string; s: Sesi; a: Anggota }[] = [];
+
+    for (const s of sesi) {
+      if (!isSesiTutup(s, sekarang)) continue;
+      for (const a of anggota) {
+        if (sebelumAnggotaGabung(a, s)) continue;
+        const key = `${s.id}_${a.email}`;
+        if (existingKeys.has(key) || syncingAlphaRef.current.has(key)) continue;
+        syncingAlphaRef.current.add(key);
+        pending.push({ key, s, a });
+      }
+    }
+
+    if (!pending.length) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        for (let i = 0; i < pending.length; i += 400) {
+          if (cancelled) return;
+          const chunk = pending.slice(i, i + 400);
+          const batch = writeBatch(db!);
+          for (const { key, s, a } of chunk) {
+            batch.set(doc(db!, "absensi", key), {
+              sesiId: s.id,
+              email: a.email,
+              nama: a.nama,
+              status: "alpha",
+              masukJam: null,
+              autoAlpha: true,
+            });
+          }
+          await batch.commit();
+        }
+      } catch {
+        for (const { key } of pending) {
+          syncingAlphaRef.current.delete(key);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sesi, anggota, absAll, sesiLoaded, anggotaLoaded, absLoaded, sekarang]);
+
   const absSesi = useMemo(
     () => absAll.filter((r) => r.sesiId === pilih),
     [absAll, pilih],
@@ -226,6 +295,17 @@ export function AbsensiPanel() {
 
     try {
       if (sedangTutup) {
+        const autoDocs = absAll.filter(
+          (r) => r.sesiId === s.id && r.autoAlpha === true,
+        );
+        for (let i = 0; i < autoDocs.length; i += 400) {
+          const batch = writeBatch(db!);
+          for (const r of autoDocs.slice(i, i + 400)) {
+            syncingAlphaRef.current.delete(`${s.id}_${r.email}`);
+            batch.delete(doc(db!, "absensi", r.id));
+          }
+          await batch.commit();
+        }
         await updateDoc(doc(db!, "sesi", s.id), {
           status: "buka",
           bukaManual: lewatBatas ? true : deleteField(),
@@ -268,6 +348,7 @@ export function AbsensiPanel() {
           nama: a.nama,
           status,
           masukJam: sudah?.masukJam ?? null,
+          autoAlpha: deleteField(),
           ...(status !== "ijin"
             ? { alasan: deleteField(), fotoBukti: deleteField() }
             : {}),
@@ -282,13 +363,22 @@ export function AbsensiPanel() {
   function exportSesi() {
     if (!pilih) return setErrs("Pilih dulu sesinya.");
     const s = sesiById[pilih];
+    const sesiSudahTutup = s ? isSesiTutup(s, sekarang) : false;
     const rows: (string | number)[][] = [["nama", "email", "status", "masuk", "alasan", "foto_bukti"]];
     for (const a of anggota) {
       const r = absSesi.find((x) => x.email === a.email);
+      const belumGabung = !r && !!s && sebelumAnggotaGabung(a, s);
+      const statusText = r
+        ? STATUS_LABEL[r.status] ?? r.status
+        : belumGabung
+          ? "Belum gabung"
+          : sesiSudahTutup
+            ? "Alpha"
+            : "BELUM ABSEN";
       rows.push([
         a.nama,
         a.email,
-        r ? STATUS_LABEL[r.status] ?? r.status : "BELUM ABSEN",
+        statusText,
         r?.masukJam ? fmtJam(r.masukJam) : "-",
         r?.alasan ?? "",
         r?.fotoBukti ? "Ada" : "-",
@@ -321,12 +411,18 @@ export function AbsensiPanel() {
 
   // panel rekap satu sesi: tampil tepat di bawah sesi yang diklik
   function renderRekap(s: Sesi) {
+    const sesiSudahTutup = isSesiTutup(s, sekarang);
     const jml = { hadir: 0, telat: 0, ijin: 0, alpha: 0 };
+    let belum = 0;
     for (const a of anggota) {
       const r = absSesiMap[a.email];
-      if (r && r.status in jml) jml[r.status as keyof typeof jml]++;
+      if (r) {
+        if (r.status in jml) jml[r.status as keyof typeof jml]++;
+      } else if (!sebelumAnggotaGabung(a, s)) {
+        if (sesiSudahTutup) jml.alpha++;
+        else belum++;
+      }
     }
-    const belum = anggota.filter((a) => !absSesiMap[a.email]).length;
 
     return (
       <div
@@ -348,7 +444,8 @@ export function AbsensiPanel() {
             </h3>
             <small style={{ color: "var(--color-grey-3)" }}>
               Hadir {jml.hadir} · Telat {jml.telat} · Ijin {jml.ijin} · Alpha{" "}
-              {jml.alpha} · Belum {belum}
+              {jml.alpha}
+              {!sesiSudahTutup ? ` · Belum ${belum}` : ""}
             </small>
           </div>
           <div className="adm-row">
@@ -373,11 +470,16 @@ export function AbsensiPanel() {
             <tbody>
               {anggota.map((a) => {
                 const r = absSesiMap[a.email];
+                const belumGabung = !r && sebelumAnggotaGabung(a, s);
+                const autoAlpha = !r && sesiSudahTutup && !belumGabung;
+                const statusTampil = r ? r.status : autoAlpha ? "alpha" : null;
                 return (
-                  <tr key={a.email} className={r ? "" : "belum"}>
+                  <tr key={a.email} className={statusTampil ? "" : "belum"}>
                     <td>
                       {a.nama}
-                      {r && !r.masukJam ? (
+                      {r?.autoAlpha || autoAlpha ? (
+                        <em className="adm-note"> (otomatis)</em>
+                      ) : r && !r.masukJam ? (
                         <em className="adm-note"> (manual)</em>
                       ) : null}
                       {r?.alasan ? (
@@ -402,23 +504,29 @@ export function AbsensiPanel() {
                     <td>
                       <span
                         className={`adm-badge ${
-                          r?.status === "hadir"
+                          statusTampil === "hadir"
                             ? "aktif"
-                            : r?.status === "telat"
+                            : statusTampil === "telat"
                               ? "telat"
-                              : r
-                                ? "draft"
-                                : ""
+                              : statusTampil === "alpha"
+                                ? "alpha"
+                                : statusTampil
+                                  ? "draft"
+                                  : ""
                         }`}
                       >
-                        {r ? STATUS_LABEL[r.status] ?? r.status : "belum"}
+                        {statusTampil
+                          ? STATUS_LABEL[statusTampil] ?? statusTampil
+                          : belumGabung
+                            ? "belum gabung"
+                            : "belum"}
                       </span>
                     </td>
                     <td>{r?.masukJam ? fmtJam(r.masukJam) : "-"}</td>
                     <td>
                       <select
-                        className={`adm-in adm-in-sm adm-select--${r?.status ?? "empty"}`}
-                        value={r?.status ?? ""}
+                        className={`adm-in adm-in-sm adm-select--${statusTampil ?? "empty"}`}
+                        value={statusTampil ?? ""}
                         onChange={(e) => {
                           const v = e.target.value as AbsenRecord["status"];
                           if (v) setAbsen(s.id, a, v);

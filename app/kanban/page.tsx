@@ -17,7 +17,10 @@ import { PERIODE_AKTIF } from "@/lib/konfig";
 import {
   DEFAULT_KANBAN_SIE,
   KANBAN_COLUMNS,
+  localDateIso,
   sieColor,
+  statusDeadlineTask,
+  type DeadlineStatus,
   type KanbanBoard,
   type KanbanStatus,
   type KanbanTask,
@@ -40,12 +43,43 @@ type FormState = {
   status: KanbanStatus;
 };
 
-function todayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+const COL_LABEL: Record<KanbanStatus, string> = {
+  todo: "To Do",
+  doing: "Dikerjakan",
+  done: "Selesai",
+};
+
+const BROWSER_NOTIF_KEY = "kb-browser-notif-enabled";
+const SENT_NOTIF_PREFIX = "kb-notif-sent-";
+
+type UrgentItem = {
+  task: KanbanTask;
+  status: DeadlineStatus;
+};
+
+function readSentNotifSet(today: string): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(`${SENT_NOTIF_PREFIX}${today}`);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSentNotifSet(today: string, sent: Set<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SENT_NOTIF_PREFIX) && k !== `${SENT_NOTIF_PREFIX}${today}`) {
+        localStorage.removeItem(k);
+      }
+    }
+    localStorage.setItem(`${SENT_NOTIF_PREFIX}${today}`, JSON.stringify([...sent]));
+  } catch {}
 }
 
 function formatDeadline(iso: string): string {
@@ -87,7 +121,31 @@ export default function KanbanPage() {
 
   const [cari, setCari] = useState("");
   const [filterSie, setFilterSie] = useState("");
+  const [filterMendesak, setFilterMendesak] = useState(false);
   const [mobileCol, setMobileCol] = useState<"all" | KanbanStatus>("all");
+
+  const [sekarang, setSekarang] = useState(() => new Date());
+  const [notifPanelOpen, setNotifPanelOpen] = useState(false);
+  const [notifDismissed, setNotifDismissed] = useState(false);
+  const [notifShowAll, setNotifShowAll] = useState(false);
+  const [notifInfo, setNotifInfo] = useState("");
+  const [notifPermission, setNotifPermission] = useState<
+    NotificationPermission | "unsupported"
+  >(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+    return Notification.permission;
+  });
+  const [notifEnabled, setNotifEnabled] = useState<boolean>(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) return false;
+    try {
+      const saved = localStorage.getItem(BROWSER_NOTIF_KEY);
+      if (saved === "0") return false;
+      if (saved === "1") return Notification.permission === "granted";
+      return Notification.permission === "granted";
+    } catch {
+      return false;
+    }
+  });
 
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -199,6 +257,20 @@ export default function KanbanPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [formOpen]);
 
+  // perbarui tanggal saat pergantian hari & ketika tab aktif kembali
+  useEffect(() => {
+    const segarkan = () => setSekarang(new Date());
+    const onVis = () => {
+      if (document.visibilityState === "visible") segarkan();
+    };
+    const interval = setInterval(segarkan, 60_000);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
   const visibleBoards = useMemo(() => {
     const active = boards.filter((b) => b.aktif);
     if (selectedBoardId) {
@@ -255,10 +327,97 @@ export default function KanbanPage() {
     return counts;
   }, [boardTasks]);
 
+  const urgentTasks = useMemo<UrgentItem[]>(() => {
+    const out: UrgentItem[] = [];
+    for (const task of boardTasks) {
+      const status = statusDeadlineTask(task, sekarang);
+      if (status && status.level !== "normal") {
+        out.push({ task, status });
+      }
+    }
+    return out.sort(
+      (a, b) =>
+        a.status.diffDays - b.status.diffDays ||
+        (a.task.createdAt?.seconds ?? 0) - (b.task.createdAt?.seconds ?? 0),
+    );
+  }, [boardTasks, sekarang]);
+
+  const urgentCounts = useMemo(() => {
+    let overdue = 0;
+    let todayCount = 0;
+    let soon = 0;
+    for (const item of urgentTasks) {
+      if (item.status.level === "overdue") overdue++;
+      else if (item.status.level === "today") todayCount++;
+      else if (item.status.level === "soon") soon++;
+    }
+    return { overdue, today: todayCount, soon };
+  }, [urgentTasks]);
+
+  const urgentIdSet = useMemo(
+    () => new Set(urgentTasks.map((u) => u.task.id)),
+    [urgentTasks],
+  );
+
+  const today = localDateIso(sekarang);
+  const loaded = boardsLoaded && tasksLoaded;
+
+  // kirim notifikasi browser saat tab terbuka jika ada tugas baru yang masuk H-1 / Hari Ini / Terlambat
+  useEffect(() => {
+    if (!loaded || !notifEnabled || notifPermission !== "granted" || !urgentTasks.length) {
+      return;
+    }
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+
+    const sent = readSentNotifSet(today);
+    const belumDikirim = urgentTasks.filter(
+      (item) => !sent.has(`${item.task.id}:${today}:${item.status.level}`),
+    );
+    if (!belumDikirim.length) return;
+
+    try {
+      const judulNotif =
+        belumDikirim.length === 1
+          ? `Deadline ${belumDikirim[0].status.shortLabel}: ${belumDikirim[0].task.judul}`
+          : `${belumDikirim.length} tugas mendekati/lewat deadline`;
+
+      const isiNotif =
+        belumDikirim.length === 1
+          ? `${belumDikirim[0].task.sie ? `[${belumDikirim[0].task.sie}] ` : ""}${
+              belumDikirim[0].task.pic ? `PIC: ${belumDikirim[0].task.pic} · ` : ""
+            }Deadline ${formatDeadline(belumDikirim[0].task.deadline)}`
+          : belumDikirim
+              .slice(0, 3)
+              .map((x) => `- ${x.task.judul} (${x.status.shortLabel})`)
+              .join("\n") +
+            (belumDikirim.length > 3 ? `\n+ ${belumDikirim.length - 3} tugas lainnya` : "");
+
+      const notif = new Notification(judulNotif, {
+        body: isiNotif,
+        icon: "/logo.png",
+        tag: `kanban-deadline-${activeBoard.id}-${today}`,
+      });
+      notif.onclick = () => {
+        window.focus();
+        setNotifPanelOpen(true);
+        setNotifDismissed(false);
+        notif.close();
+      };
+
+      for (const item of belumDikirim) {
+        sent.add(`${item.task.id}:${today}:${item.status.level}`);
+      }
+      saveSentNotifSet(today, sent);
+    } catch {
+      // Abaikan jika browser memblokir konstruktor Notification langsung
+    }
+  }, [loaded, notifEnabled, notifPermission, urgentTasks, today, activeBoard.id]);
+
   const filteredTasks = useMemo(() => {
     const q = cari.trim().toLowerCase();
     return boardTasks.filter((t) => {
       if (filterSie && t.sie.trim() !== filterSie) return false;
+      if (filterMendesak && !urgentIdSet.has(t.id)) return false;
       if (!q) return true;
       return (
         t.judul.toLowerCase().includes(q) ||
@@ -267,7 +426,7 @@ export default function KanbanPage() {
         t.catatan.toLowerCase().includes(q)
       );
     });
-  }, [boardTasks, cari, filterSie]);
+  }, [boardTasks, cari, filterSie, filterMendesak, urgentIdSet]);
 
   const grouped = useMemo(() => {
     const map: Record<KanbanStatus, KanbanTask[]> = {
@@ -287,6 +446,50 @@ export default function KanbanPage() {
   function selectBoard(id: string) {
     setSelectedBoardId(id);
     setFilterSie("");
+    setFilterMendesak(false);
+    setNotifDismissed(false);
+  }
+
+  async function toggleBrowserNotif() {
+    setNotifInfo("");
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifPermission("unsupported");
+      setNotifInfo("Browser ini belum mendukung notifikasi desktop.");
+      return;
+    }
+
+    if (notifPermission === "granted") {
+      const next = !notifEnabled;
+      setNotifEnabled(next);
+      try {
+        localStorage.setItem(BROWSER_NOTIF_KEY, next ? "1" : "0");
+      } catch {}
+      setNotifInfo(
+        next
+          ? "Notifikasi browser diaktifkan untuk pengingat H-1, hari ini, dan terlambat."
+          : "Notifikasi browser dijeda. Pengingat di halaman tetap aktif.",
+      );
+      return;
+    }
+
+    try {
+      const res = await Notification.requestPermission();
+      setNotifPermission(res);
+      if (res === "granted") {
+        setNotifEnabled(true);
+        try {
+          localStorage.setItem(BROWSER_NOTIF_KEY, "1");
+        } catch {}
+        setNotifInfo("Notifikasi browser berhasil diaktifkan.");
+      } else if (res === "denied") {
+        setNotifEnabled(false);
+        setNotifInfo(
+          "Izin notifikasi ditolak browser. Aktifkan izin notifikasi di pengaturan situs (ikon gembok address bar).",
+        );
+      }
+    } catch {
+      setNotifInfo("Gagal meminta izin notifikasi browser.");
+    }
   }
 
   function openNewForm(defaultStatus: KanbanStatus = "todo") {
@@ -392,8 +595,8 @@ export default function KanbanPage() {
     }
   }
 
-  const today = todayIso();
-  const loaded = boardsLoaded && tasksLoaded;
+  const showNotifBox =
+    loaded && (notifPanelOpen || (urgentTasks.length > 0 && !notifDismissed));
 
   if (!db) {
     return (
@@ -420,13 +623,51 @@ export default function KanbanPage() {
               Kelola Judul (Admin)
             </Link>
           </div>
-          <button
-            type="button"
-            className="adm-btn small kb-primary-add"
-            onClick={() => openNewForm(mobileCol === "all" ? "todo" : mobileCol)}
-          >
-            + Tambah tugas
-          </button>
+          <div className="kb-top-actions">
+            <button
+              type="button"
+              className={`kb-bell-btn ${urgentTasks.length > 0 ? "has-alert" : ""} ${
+                showNotifBox ? "is-open" : ""
+              }`}
+              aria-expanded={showNotifBox}
+              onClick={() => {
+                setNotifInfo("");
+                if (showNotifBox) {
+                  setNotifPanelOpen(false);
+                  setNotifDismissed(true);
+                } else {
+                  setNotifPanelOpen(true);
+                  setNotifDismissed(false);
+                }
+              }}
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              </svg>
+              <span>Pengingat</span>
+              {urgentTasks.length > 0 && (
+                <span className="kb-bell-count">{urgentTasks.length}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="adm-btn small kb-primary-add"
+              onClick={() => openNewForm(mobileCol === "all" ? "todo" : mobileCol)}
+            >
+              + Tambah tugas
+            </button>
+          </div>
         </div>
 
         <div className="kb-title-row">
@@ -470,6 +711,125 @@ export default function KanbanPage() {
         </div>
       </header>
 
+      {showNotifBox && (
+        <section className="kb-notif-box" aria-label="Pengingat deadline tugas">
+          <div className="kb-notif-head">
+            <div className="kb-notif-title">
+              <strong>Pengingat Deadline (H-1)</strong>
+              {urgentTasks.length > 0 ? (
+                <div className="kb-notif-badges">
+                  {urgentCounts.overdue > 0 && (
+                    <span className="kb-pill kb-pill--overdue">
+                      {urgentCounts.overdue} Terlambat
+                    </span>
+                  )}
+                  {urgentCounts.today > 0 && (
+                    <span className="kb-pill kb-pill--today">
+                      {urgentCounts.today} Hari ini
+                    </span>
+                  )}
+                  {urgentCounts.soon > 0 && (
+                    <span className="kb-pill kb-pill--soon">
+                      {urgentCounts.soon} Besok (H-1)
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <span className="kb-notif-safe">
+                  Tidak ada tugas terlambat, jatuh tempo hari ini, atau besok (H-1).
+                </span>
+              )}
+            </div>
+            <div className="kb-notif-actions">
+              {urgentTasks.length > 0 && (
+                <button
+                  type="button"
+                  className={`adm-btn small ${filterMendesak ? "" : "ghost"}`}
+                  onClick={() => setFilterMendesak((v) => !v)}
+                >
+                  {filterMendesak ? "Tampilkan semua" : "Fokus mendesak"}
+                </button>
+              )}
+              {notifPermission !== "unsupported" && (
+                <button
+                  type="button"
+                  className="adm-btn small ghost"
+                  onClick={() => void toggleBrowserNotif()}
+                >
+                  {notifPermission === "granted" && notifEnabled
+                    ? "Notif browser: Aktif"
+                    : notifPermission === "denied"
+                      ? "Notif diblokir"
+                      : "Aktifkan notif browser"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="adm-btn small ghost"
+                onClick={() => {
+                  setNotifPanelOpen(false);
+                  setNotifDismissed(true);
+                }}
+              >
+                Sembunyikan
+              </button>
+            </div>
+          </div>
+
+          {notifInfo && (
+            <p className="kb-notif-info" role="status">
+              {notifInfo}
+            </p>
+          )}
+
+          {urgentTasks.length > 0 && (
+            <>
+              <div className="kb-notif-list">
+                {(notifShowAll ? urgentTasks : urgentTasks.slice(0, 5)).map(
+                  ({ task, status }) => (
+                    <button
+                      key={task.id}
+                      type="button"
+                      className="kb-notif-item"
+                      onClick={() => openEditForm(task)}
+                    >
+                      <span
+                        className={`kb-pill ${
+                          status.level === "overdue"
+                            ? "kb-pill--overdue"
+                            : status.level === "today"
+                              ? "kb-pill--today"
+                              : "kb-pill--soon"
+                        }`}
+                      >
+                        {status.detailLabel}
+                      </span>
+                      <span className="kb-notif-item-title">{task.judul}</span>
+                      <span className="kb-notif-item-meta">
+                        {task.sie ? `${task.sie} · ` : ""}
+                        {task.pic ? `PIC: ${task.pic} · ` : ""}
+                        {COL_LABEL[task.status]} ({formatDeadline(task.deadline)})
+                      </span>
+                    </button>
+                  ),
+                )}
+              </div>
+              {urgentTasks.length > 5 && (
+                <button
+                  type="button"
+                  className="abs-link kb-notif-more"
+                  onClick={() => setNotifShowAll((v) => !v)}
+                >
+                  {notifShowAll
+                    ? "Tampilkan 5 teratas"
+                    : `Lihat semua (${urgentTasks.length} tugas)`}
+                </button>
+              )}
+            </>
+          )}
+        </section>
+      )}
+
       {/* Filter Sie / Divisi — horizontal scroll di mobile, wrap rapi di desktop */}
       <nav className="kb-sie-bar" aria-label="Filter divisi / sie">
         <button
@@ -506,13 +866,14 @@ export default function KanbanPage() {
           onChange={(e) => setCari(e.target.value)}
           aria-label="Cari tugas kanban"
         />
-        {(cari || filterSie) && (
+        {(cari || filterSie || filterMendesak) && (
           <button
             type="button"
             className="adm-btn small ghost"
             onClick={() => {
               setCari("");
               setFilterSie("");
+              setFilterMendesak(false);
             }}
           >
             Reset filter
@@ -607,16 +968,24 @@ export default function KanbanPage() {
                     <p className="kb-empty">{col.emptyText}</p>
                   ) : (
                     list.map((task) => {
-                      const isOverdue =
-                        !!task.deadline && task.status !== "done" && task.deadline < today;
-                      const isDueToday =
-                        !!task.deadline && task.status !== "done" && task.deadline === today;
+                      const dlStatus = statusDeadlineTask(task, sekarang);
+                      const isOverdue = dlStatus?.level === "overdue";
+                      const isDueToday = dlStatus?.level === "today";
+                      const isDueSoon = dlStatus?.level === "soon";
                       const badgeStyle = task.sie ? sieColor(task.sie, sieList) : null;
 
                       return (
                         <article
                           key={task.id}
-                          className={`kb-card ${dragId === task.id ? "is-dragging" : ""}`}
+                          className={`kb-card ${dragId === task.id ? "is-dragging" : ""} ${
+                            isOverdue
+                              ? "is-overdue"
+                              : isDueToday
+                                ? "is-today"
+                                : isDueSoon
+                                  ? "is-soon"
+                                  : ""
+                          }`}
                           draggable
                           onDragStart={(e) => {
                             setDragId(task.id);
@@ -663,15 +1032,13 @@ export default function KanbanPage() {
                                       ? "kb-pill--overdue"
                                       : isDueToday
                                         ? "kb-pill--today"
-                                        : "kb-pill--date"
+                                        : isDueSoon
+                                          ? "kb-pill--soon"
+                                          : "kb-pill--date"
                                   }`}
                                 >
                                   📅 {formatDeadline(task.deadline)}
-                                  {isOverdue
-                                    ? " · Terlambat"
-                                    : isDueToday
-                                      ? " · Hari ini"
-                                      : ""}
+                                  {dlStatus?.shortLabel ? ` · ${dlStatus.shortLabel}` : ""}
                                 </span>
                               )}
                             </div>

@@ -243,7 +243,7 @@ export default function AbsenPage() {
 
     for (const sx of sesi) {
       const r = rekaman[sx.id];
-      if (!r) continue;
+      if (!r || r.autoAlpha) continue;
       if (r.status === "hadir") hadir++;
       else if (r.status === "telat") telat++;
       else if (r.status === "ijin") ijin++;
@@ -651,7 +651,8 @@ export default function AbsenPage() {
         </div>
       ) : (
         sesi.map((s) => {
-          const r = rekaman[s.id];
+          const rawR = rekaman[s.id];
+          const r = rawR && !rawR.autoAlpha ? rawR : null;
           const sudahAda = !!r;
           const belumMulai = !sudahJamMulai(s.mulai, sekarang);
           const faseSekarang = !belumMulai && !sudahAda ? statusKehadiran(s.mulai, sekarang) : null;

@@ -13,7 +13,12 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { DEFAULT_KANBAN_SIE, type KanbanBoard, type KanbanStatus } from "@/lib/kanban";
+import {
+  DEFAULT_KANBAN_SIE,
+  statusDeadlineTask,
+  type KanbanBoard,
+  type KanbanStatus,
+} from "@/lib/kanban";
 
 const DEFAULT_SIE_TEXT = DEFAULT_KANBAN_SIE.join("\n");
 
@@ -32,7 +37,7 @@ function parseSieText(text: string): string[] {
 export function KanbanPanel() {
   const [boards, setBoards] = useState<KanbanBoard[]>([]);
   const [taskStats, setTaskStats] = useState<
-    Record<string, { todo: number; doing: number; done: number }>
+    Record<string, { todo: number; doing: number; done: number; urgent: number }>
   >({});
 
   const [editId, setEditId] = useState("");
@@ -76,15 +81,20 @@ export function KanbanPanel() {
     return onSnapshot(
       collection(db, "kanban"),
       (snap) => {
-        const counts: Record<string, { todo: number; doing: number; done: number }> = {};
+        const now = new Date();
+        const counts: Record<string, { todo: number; doing: number; done: number; urgent: number }> = {};
         for (const d of snap.docs) {
           const data = d.data();
           const bId = (data.boardId as string) || "_default";
           const st = (data.status as KanbanStatus) || "todo";
-          if (!counts[bId]) counts[bId] = { todo: 0, doing: 0, done: 0 };
+          const deadline = (data.deadline as string) ?? "";
+          if (!counts[bId]) counts[bId] = { todo: 0, doing: 0, done: 0, urgent: 0 };
           if (st === "doing") counts[bId].doing++;
           else if (st === "done") counts[bId].done++;
           else counts[bId].todo++;
+
+          const dl = statusDeadlineTask({ deadline, status: st }, now);
+          if (dl && dl.level !== "normal") counts[bId].urgent++;
         }
         setTaskStats(counts);
       },
@@ -262,7 +272,7 @@ export function KanbanPanel() {
         <h2 className="adm-cardtitle">Daftar Papan Kanban</h2>
         <div className="adm-list">
           {boards.map((b) => {
-            const stat = totalByBoard[b.id] ?? { todo: 0, doing: 0, done: 0 };
+            const stat = totalByBoard[b.id] ?? { todo: 0, doing: 0, done: 0, urgent: 0 };
             return (
               <div key={b.id} className="adm-item">
                 <div style={{ minWidth: 0 }}>
@@ -271,6 +281,11 @@ export function KanbanPanel() {
                     <span className={`adm-badge ${b.aktif ? "aktif" : "draft"}`}>
                       {b.aktif ? "aktif" : "arsip"}
                     </span>
+                    {stat.urgent > 0 && (
+                      <span className="adm-badge telat">
+                        {stat.urgent} deadline dekat/telat
+                      </span>
+                    )}
                   </div>
                   <small>
                     {b.sieList.length} sie · To Do {stat.todo} · Dikerjakan {stat.doing} · Selesai{" "}

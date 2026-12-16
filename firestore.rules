@@ -22,6 +22,35 @@ service cloud.firestore {
         );
     }
 
+    function absenAnggotaValid(docId) {
+      return request.auth != null
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.sesiId is string
+        && docId == request.resource.data.sesiId + "_" + request.auth.token.email
+        && request.resource.data.status in ["hadir", "telat", "ijin", "alpha"]
+        && request.resource.data.masukJam is timestamp
+        && !("autoAlpha" in request.resource.data)
+        && (!("alasan" in request.resource.data)
+            || (request.resource.data.alasan is string
+                && request.resource.data.alasan.size() <= 300))
+        && (!("fotoBukti" in request.resource.data)
+            || (request.resource.data.fotoBukti is string
+                && request.resource.data.fotoBukti.matches("^data:image/(jpeg|png|webp);base64,.*")
+                && request.resource.data.fotoBukti.size() <= 400000))
+        && (request.resource.data.status != "ijin"
+            || ("alasan" in request.resource.data
+                && request.resource.data.alasan is string
+                && request.resource.data.alasan.size() >= 3
+                && "fotoBukti" in request.resource.data
+                && request.resource.data.fotoBukti is string))
+        && get(/databases/$(database)/documents/anggota/$(request.auth.token.email)).data.aktif == true
+        && sesiMasihBuka(sesiAktif(request.resource.data.sesiId))
+        && (request.resource.data.status == "ijin"
+            || !("mulai" in sesiAktif(request.resource.data.sesiId))
+            || sesiAktif(request.resource.data.sesiId).mulai == null
+            || request.time >= sesiAktif(request.resource.data.sesiId).mulai);
+    }
+
     // Admin boleh memastikan dirinya admin (dipakai route upload foto server-side).
     match /admins/{email} {
       allow read: if request.auth != null && request.auth.token.email == email;
@@ -88,37 +117,19 @@ service cloud.firestore {
         && (resource == null || resource.data.email == request.auth.token.email)
       );
       allow list: if isAdmin();
-      allow create: if isAdmin() || (
-        request.auth != null
-        && request.resource.data.email == request.auth.token.email
-        && request.resource.data.sesiId is string
-        && doc == request.resource.data.sesiId + "_" + request.auth.token.email
-        && request.resource.data.status in ["hadir", "telat", "ijin", "alpha"]
-        && request.resource.data.masukJam is timestamp
-        && (!("alasan" in request.resource.data)
-            || (request.resource.data.alasan is string
-                && request.resource.data.alasan.size() <= 300))
-        && (!("fotoBukti" in request.resource.data)
-            || (request.resource.data.fotoBukti is string
-                && request.resource.data.fotoBukti.matches("^data:image/(jpeg|png|webp);base64,.*")
-                && request.resource.data.fotoBukti.size() <= 400000))
-        && (request.resource.data.status != "ijin"
-            || ("alasan" in request.resource.data
-                && request.resource.data.alasan is string
-                && request.resource.data.alasan.size() >= 3
-                && "fotoBukti" in request.resource.data
-                && request.resource.data.fotoBukti is string))
-        && get(/databases/$(database)/documents/anggota/$(request.auth.token.email)).data.aktif == true
-        && sesiMasihBuka(sesiAktif(request.resource.data.sesiId))
-        && (request.resource.data.status == "ijin"
-            || !("mulai" in sesiAktif(request.resource.data.sesiId))
-            || sesiAktif(request.resource.data.sesiId).mulai == null
-            || request.time >= sesiAktif(request.resource.data.sesiId).mulai)
-      );
+      allow create: if isAdmin() || absenAnggotaValid(doc);
       allow update: if isAdmin() || (
         request.auth != null
         && resource.data.email == request.auth.token.email
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["keluarJam"])
+        && (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(["keluarJam"])
+          || (
+            "autoAlpha" in resource.data
+            && resource.data.autoAlpha == true
+            && request.resource.data.sesiId == resource.data.sesiId
+            && absenAnggotaValid(doc)
+          )
+        )
       );
       allow delete: if isAdmin();
     }
