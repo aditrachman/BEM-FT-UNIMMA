@@ -8,12 +8,20 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   onSnapshot,
   serverTimestamp,
   updateDoc,
   type Timestamp,
 } from "firebase/firestore";
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from "firebase/auth";
 import { db } from "@/lib/firebase";
+import { auth } from "@/lib/firebase-auth";
 import { imageUrlTampil } from "@/lib/imageUrl";
 import { PERIODE_AKTIF } from "@/lib/konfig";
 import {
@@ -110,6 +118,13 @@ function sortTasks(a: KanbanTask, b: KanbanTask): number {
 }
 
 export default function KanbanPage() {
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [member, setMember] = useState<{ nama: string; admin: boolean } | null | undefined>(undefined);
+  const [email, setEmail] = useState("");
+  const [sand, setSand] = useState("");
+  const [loginErr, setLoginErr] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+
   const [boards, setBoards] = useState<KanbanBoard[]>([]);
   const [boardsLoaded, setBoardsLoaded] = useState(false);
   const [selectedBoardId, setSelectedBoardId] = useState<string>(() => {
@@ -232,6 +247,8 @@ export default function KanbanPage() {
             pic: (data.pic as string) ?? "",
             deadline: (data.deadline as string) ?? "",
             status: st === "done" ? "done" : "todo",
+            createdBy: (data.createdBy as string) ?? "",
+            updatedBy: (data.updatedBy as string) ?? "",
             createdAt: (data.createdAt as Timestamp | undefined) ?? null,
             updatedAt: (data.updatedAt as Timestamp | undefined) ?? null,
           };
@@ -320,6 +337,45 @@ export default function KanbanPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!auth) return;
+    return onAuthStateChanged(auth, (u) => setUser(u));
+  }, []);
+
+  useEffect(() => {
+    if (!db || user === undefined) return;
+    const d = db;
+    let hidup = true;
+    const jalankan = async () => {
+      await Promise.resolve();
+      if (!user) {
+        setMember(null);
+        return;
+      }
+      const em = (user.email ?? "").toLowerCase();
+      try {
+        const [anggotaSnap, adminSnap] = await Promise.all([
+          getDoc(doc(d, "anggota", em)),
+          getDoc(doc(d, "admins", em)),
+        ]);
+        if (!hidup) return;
+        if (adminSnap.exists()) {
+          setMember({ nama: (anggotaSnap.data()?.nama as string) || em, admin: true });
+        } else if (anggotaSnap.exists() && anggotaSnap.data().aktif === true) {
+          setMember({ nama: (anggotaSnap.data().nama as string) || em, admin: false });
+        } else {
+          setMember(null);
+        }
+      } catch {
+        if (hidup) setMember(null);
+      }
+    };
+    void jalankan();
+    return () => {
+      hidup = false;
+    };
+  }, [user]);
+
   const visibleBoards = useMemo(() => {
     const active = boards.filter((b) => b.aktif);
     if (selectedBoardId) {
@@ -366,6 +422,17 @@ export default function KanbanPage() {
     }
     return [...set];
   }, [activeBoard.sieList, boardTasks]);
+
+  const mySies = useMemo(() => {
+    if (!member) return [];
+    if (member.admin) return sieList;
+    const aku = member.nama.toLowerCase();
+    return Object.entries(activeBoard.sieMembers ?? {})
+      .filter(([, names]) => names.some((n) => n.toLowerCase() === aku))
+      .map(([sie]) => sie);
+  }, [member, activeBoard.sieMembers, sieList]);
+
+  const canEditSie = (sie: string) => member?.admin === true || mySies.includes(sie);
 
   const sieCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -588,10 +655,14 @@ export default function KanbanPage() {
   }
 
   function openNewForm(defaultStatus: KanbanStatus = "todo") {
+    const awal =
+      filterSie && canEditSie(filterSie)
+        ? filterSie
+        : mySies[0] ?? sieList[0] ?? DEFAULT_KANBAN_SIE[0];
     setEditId(null);
     setForm({
       judul: "",
-      sie: filterSie || sieList[0] || DEFAULT_KANBAN_SIE[0],
+      sie: awal,
       catatan: "",
       foto: "",
       pic: "",
@@ -603,6 +674,10 @@ export default function KanbanPage() {
   }
 
   function openEditForm(task: KanbanTask) {
+    if (!canEditSie(task.sie)) {
+      setErr(`Tugas ${task.sie || "ini"} hanya bisa dibaca. Kamu bukan anggota sie tersebut.`);
+      return;
+    }
     setEditId(task.id);
     setForm({
       judul: task.judul,
@@ -639,6 +714,11 @@ export default function KanbanPage() {
     if (catatan.length > 500) return setFormErr("Catatan maksimal 500 karakter.");
     if (foto.length > 500) return setFormErr("URL foto maksimal 500 karakter.");
     if (pic.length > 80) return setFormErr("Nama PIC maksimal 80 karakter.");
+    if (!member) return setFormErr("Masuk sebagai anggota dulu untuk menyimpan tugas.");
+    if (!canEditSie(sie))
+      return setFormErr(
+        `Kamu bukan anggota ${sie || "sie ini"}, jadi hanya bisa membaca tugasnya.`,
+      );
 
     setBusy(true);
     setFormErr("");
@@ -653,6 +733,7 @@ export default function KanbanPage() {
         deadline,
         status: form.status,
         updatedAt: serverTimestamp(),
+        updatedBy: member.nama,
       };
       if (editId) {
         await updateDoc(doc(db, "kanban", editId), payload);
@@ -660,6 +741,7 @@ export default function KanbanPage() {
         await addDoc(collection(db, "kanban"), {
           ...payload,
           createdAt: serverTimestamp(),
+          createdBy: member.nama,
         });
       }
       closeForm();
@@ -672,11 +754,16 @@ export default function KanbanPage() {
 
   async function moveTask(task: KanbanTask, nextStatus: KanbanStatus) {
     if (!db || task.status === nextStatus) return;
+    if (!member || !canEditSie(task.sie)) {
+      setErr(`Kamu bukan anggota ${task.sie || "sie ini"}, tugas ini hanya bisa dibaca.`);
+      return;
+    }
     setErr("");
     try {
       await updateDoc(doc(db, "kanban", task.id), {
         status: nextStatus,
         updatedAt: serverTimestamp(),
+        updatedBy: member.nama,
       });
     } catch {
       setErr("Gagal memindahkan kartu tugas.");
@@ -685,6 +772,10 @@ export default function KanbanPage() {
 
   async function removeTask(task: KanbanTask) {
     if (!db) return;
+    if (!member || !canEditSie(task.sie)) {
+      setErr(`Kamu bukan anggota ${task.sie || "sie ini"}, tugas ini hanya bisa dibaca.`);
+      return;
+    }
     if (!confirm(`Hapus tugas "${task.judul}"?`)) return;
     setErr("");
     try {
@@ -692,6 +783,21 @@ export default function KanbanPage() {
       if (editId === task.id) closeForm();
     } catch {
       setErr("Gagal menghapus tugas.");
+    }
+  }
+
+  async function loginSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!auth) return;
+    setLoginErr("");
+    setLoginBusy(true);
+    try {
+      await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), sand);
+      setSand("");
+    } catch {
+      setLoginErr("Email atau password salah.");
+    } finally {
+      setLoginBusy(false);
     }
   }
 
@@ -708,6 +814,110 @@ export default function KanbanPage() {
     );
   }
 
+  if (user === undefined) {
+    return (
+      <div className="kb-page">
+        <div className="abs-kartu abs-kartu--empty" aria-live="polite">
+          <p>Memeriksa akses anggota…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="kb-page">
+        <header className="abs-hero abs-hero--compact">
+          <div className="abs-hero-row">
+            <Link className="abs-link" href="/">
+              ← Web utama
+            </Link>
+            <Link className="abs-link" href="/absen">
+              Absensi
+            </Link>
+          </div>
+        </header>
+        <div className="abs-kartu abs-kartu--login">
+          <div className="adm-col">
+            <h1>Masuk untuk membuka Kanban</h1>
+            <p className="adm-note" style={{ margin: 0 }}>
+              Kanban hanya untuk anggota BEM FT. Pakai akun yang sama dengan
+              halaman Absensi.
+            </p>
+          </div>
+          <form onSubmit={loginSubmit} className="adm-col">
+            <label>
+              Email
+              <input
+                className="adm-in"
+                type="email"
+                required
+                autoComplete="username"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </label>
+            <label>
+              Password
+              <input
+                className="adm-in"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={sand}
+                onChange={(e) => setSand(e.target.value)}
+              />
+            </label>
+            {loginErr && <p className="adm-err">{loginErr}</p>}
+            <button className="adm-btn full" disabled={loginBusy}>
+              {loginBusy ? "Memproses…" : "Masuk"}
+            </button>
+            <p className="adm-note" style={{ textAlign: "center", margin: 0 }}>
+              Belum punya akun? Daftar di{" "}
+              <Link className="abs-link" href="/absen">
+                halaman Absensi
+              </Link>
+              .
+            </p>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  if (member === undefined) {
+    return (
+      <div className="kb-page">
+        <div className="abs-kartu abs-kartu--empty" aria-live="polite">
+          <p>Memeriksa keanggotaan…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (member === null) {
+    return (
+      <div className="kb-page">
+        <header className="abs-hero abs-hero--compact">
+          <div className="abs-hero-row">
+            <Link className="abs-link" href="/">
+              ← Web utama
+            </Link>
+            <button className="abs-link" type="button" onClick={() => signOut(auth!)}>
+              Keluar
+            </button>
+          </div>
+        </header>
+        <div className="abs-kartu abs-kartu--empty">
+          <p className="adm-err">
+            Akun ini belum terdaftar sebagai anggota aktif BEM FT. Hubungi admin
+            untuk didaftarkan.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="kb-page">
       <header className="abs-hero abs-hero--compact kb-header">
@@ -719,9 +929,14 @@ export default function KanbanPage() {
             <Link className="abs-link" href="/absen">
               Absensi
             </Link>
-            <Link className="abs-link" href="/admin?tab=kanban">
-              Kelola Judul (Admin)
-            </Link>
+            {member.admin && (
+              <Link className="abs-link" href="/admin?tab=kanban">
+                Kelola Judul (Admin)
+              </Link>
+            )}
+            <button className="abs-link" type="button" onClick={() => signOut(auth!)}>
+              Keluar ({member.nama})
+            </button>
           </div>
           <div className="kb-top-actions">
             <button
@@ -760,13 +975,15 @@ export default function KanbanPage() {
                 <span className="kb-bell-count">{urgentTasks.length}</span>
               )}
             </button>
-            <button
-              type="button"
-              className="adm-btn small kb-primary-add"
-              onClick={() => openNewForm("todo")}
-            >
-              + Tambah tugas
-            </button>
+            {mySies.length > 0 && (
+              <button
+                type="button"
+                className="adm-btn small kb-primary-add"
+                onClick={() => openNewForm("todo")}
+              >
+                + Tambah tugas
+              </button>
+            )}
           </div>
         </div>
 
@@ -776,7 +993,7 @@ export default function KanbanPage() {
             <img src="/logo.png" alt="Logo BEM FT" />
             <div>
               <h1>{activeBoard.judul}</h1>
-              <p>Papan tugas per sie · Terbuka untuk panitia (tanpa login)</p>
+              <p>Papan tugas per sie · {mySies.length ? `Bisa edit: ${mySies.join(", ")}` : "Hanya bisa membaca"}</p>
             </div>
           </div>
 
@@ -1082,16 +1299,18 @@ export default function KanbanPage() {
                 );
               })}
 
-              <Link
-                className="kb-members-admin-btn"
-                href={
-                  activeBoard.id === "_default"
-                    ? "/admin?tab=kanban"
-                    : `/admin?tab=kanban&board=${encodeURIComponent(activeBoard.id)}`
-                }
-              >
-                Atur anggota &amp; koor di Admin →
-              </Link>
+              {member.admin && (
+                <Link
+                  className="kb-members-admin-btn"
+                  href={
+                    activeBoard.id === "_default"
+                      ? "/admin?tab=kanban"
+                      : `/admin?tab=kanban&board=${encodeURIComponent(activeBoard.id)}`
+                  }
+                >
+                  Atur anggota &amp; koor di Admin →
+                </Link>
+              )}
             </div>
           </aside>
 
@@ -1131,15 +1350,17 @@ export default function KanbanPage() {
                     <h2>{col.label}</h2>
                     <span className="kb-count">{list.length}</span>
                   </div>
-                  <button
-                    type="button"
-                    className="kb-add-mini"
-                    onClick={() => openNewForm(col.id)}
-                    title={`Tambah ke ${col.label}`}
-                    aria-label={`Tambah tugas ke ${col.label}`}
-                  >
-                    +
-                  </button>
+                  {mySies.length > 0 && (
+                    <button
+                      type="button"
+                      className="kb-add-mini"
+                      onClick={() => openNewForm(col.id)}
+                      title={`Tambah ke ${col.label}`}
+                      aria-label={`Tambah tugas ke ${col.label}`}
+                    >
+                      +
+                    </button>
+                  )}
                 </div>
 
                 <div className="kb-col-list">
@@ -1152,6 +1373,7 @@ export default function KanbanPage() {
                       const isDueToday = dlStatus?.level === "today";
                       const isDueSoon = dlStatus?.level === "soon";
                       const badgeStyle = task.sie ? sieColor(task.sie, sieList) : null;
+                      const bisaEdit = canEditSie(task.sie);
 
                       return (
                         <article
@@ -1165,8 +1387,12 @@ export default function KanbanPage() {
                                   ? "is-soon"
                                   : ""
                           }`}
-                          draggable
+                          draggable={bisaEdit}
                           onDragStart={(e) => {
+                            if (!bisaEdit) {
+                              e.preventDefault();
+                              return;
+                            }
                             setDragId(task.id);
                             e.dataTransfer.setData("text/plain", task.id);
                             e.dataTransfer.effectAllowed = "move";
@@ -1236,6 +1462,18 @@ export default function KanbanPage() {
                             </div>
                           )}
 
+                          {(task.createdBy || task.updatedBy) && (
+                            <p className="kb-card-actor">
+                              {task.createdBy && <>Dibuat: {task.createdBy}</>}
+                              {task.createdBy &&
+                                task.updatedBy &&
+                                task.updatedBy !== task.createdBy && <> · </>}
+                              {task.updatedBy && task.updatedBy !== task.createdBy && (
+                                <>Diubah: {task.updatedBy}</>
+                              )}
+                            </p>
+                          )}
+
                           <div className="kb-card-actions">
                             {/* Tombol geser cepat (desktop) + select status 1-tap (nyaman di mobile) */}
                             <div className="kb-move-btns">
@@ -1243,6 +1481,7 @@ export default function KanbanPage() {
                                 <button
                                   type="button"
                                   className="kb-icon-btn"
+                                  disabled={!bisaEdit}
                                   onClick={() => void moveTask(task, prevCol.id)}
                                   title={`Pindah ke ${prevCol.label}`}
                                 >
@@ -1253,6 +1492,7 @@ export default function KanbanPage() {
                                 <button
                                   type="button"
                                   className="kb-icon-btn"
+                                  disabled={!bisaEdit}
                                   onClick={() => void moveTask(task, nextCol.id)}
                                   title={`Pindah ke ${nextCol.label}`}
                                 >
@@ -1265,6 +1505,7 @@ export default function KanbanPage() {
                               <select
                                 className="kb-status-select"
                                 value={task.status}
+                                disabled={!bisaEdit}
                                 aria-label={`Ubah status ${task.judul}`}
                                 onChange={(e) =>
                                   void moveTask(task, e.target.value as KanbanStatus)
@@ -1280,6 +1521,12 @@ export default function KanbanPage() {
                                 <button
                                   type="button"
                                   className="kb-text-btn"
+                                  disabled={!bisaEdit}
+                                  title={
+                                    bisaEdit
+                                      ? undefined
+                                      : `Hanya anggota ${task.sie} yang bisa mengubah`
+                                  }
                                   onClick={() => openEditForm(task)}
                                 >
                                   Edit
@@ -1287,6 +1534,7 @@ export default function KanbanPage() {
                                 <button
                                   type="button"
                                   className="kb-text-btn is-danger"
+                                  disabled={!bisaEdit}
                                   onClick={() => void removeTask(task)}
                                 >
                                   Hapus
@@ -1355,12 +1603,12 @@ export default function KanbanPage() {
                   value={form.sie}
                   onChange={(e) => setForm((p) => ({ ...p, sie: e.target.value }))}
                 >
-                  {sieList.map((s) => (
+                  {mySies.map((s) => (
                     <option key={s} value={s}>
                       {s}
                     </option>
                   ))}
-                  <option value="">(Tanpa Sie)</option>
+                  {member.admin && <option value="">(Tanpa Sie)</option>}
                 </select>
               </label>
 

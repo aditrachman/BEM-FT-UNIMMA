@@ -12553,6 +12553,13 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
   word-break: break-word;
 }
 
+.kb-card-actor {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--color-grey-3);
+}
+
 .kb-card-meta {
   display: flex;
   flex-wrap: wrap;

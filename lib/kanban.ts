@@ -43,6 +43,8 @@ export type KanbanTask = {
   pic: string;
   deadline: string;
   status: KanbanStatus;
+  createdBy: string;
+  updatedBy: string;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 };
