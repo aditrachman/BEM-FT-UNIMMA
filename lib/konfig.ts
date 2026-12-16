@@ -15,5 +15,6 @@ export const WA_LINK = `https://wa.me/${WA_HUMAS}?text=${encodeURIComponent(
   "Halo BEM FT UNIMMA, saya [Nama] dari [Instansi/Organisasi]. Saya ingin berdiskusi mengenai kerja sama terkait [Bentuk Kerja Sama]."
 )}`;
 
-// Absensi internal: toleransi telat (menit setelah jam mulai)
+// Absensi internal: 0-30 mnt Hadir, 30-60 mnt Telat, >60 mnt Tutup otomatis
 export const ABS_GRACE_MIN = 30;
+export const ABS_AUTO_TUTUP_MIN = 60;

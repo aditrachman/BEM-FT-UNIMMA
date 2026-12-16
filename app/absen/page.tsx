@@ -21,12 +21,18 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { auth } from "@/lib/firebase-auth";
-import { ABS_GRACE_MIN } from "@/lib/konfig";
+import { ABS_AUTO_TUTUP_MIN, ABS_GRACE_MIN } from "@/lib/konfig";
 import {
-  statusKehadiran,
+  batasGraceTelat,
+  batasTutupOtomatis,
   fmtJam,
+  fmtJamMenit,
+  isSesiTutup,
   kompresFotoIzin,
   spDariAlpha,
+  statusKehadiran,
+  sudahJamMulai,
+  waktuTransisiBerikutnya,
   type Sesi,
   type AbsenRecord,
 } from "@/lib/absen";
@@ -72,8 +78,7 @@ export default function AbsenPage() {
     "loading" | "aktif" | "nonaktif" | "bukan" | "error"
   >("loading");
   const [isAdmin, setIsAdmin] = useState(false);
-  const [sesi, setSesi] = useState<Sesi[]>([]);
-  const [sesiTutup, setSesiTutup] = useState<Sesi[]>([]);
+  const [semuaSesi, setSemuaSesi] = useState<Sesi[]>([]);
   const [sesiLoaded, setSesiLoaded] = useState(false);
   const [loadErr, setLoadErr] = useState("");
   const [rekaman, setRekaman] = useState<Record<string, AbsenRecord | null>>({});
@@ -92,6 +97,7 @@ export default function AbsenPage() {
   const [fotoBusy, setFotoBusy] = useState(false);
   const [izinErr, setIzinErr] = useState("");
   const [fotoModal, setFotoModal] = useState<FotoBuktiPreview | null>(null);
+  const [sekarang, setSekarang] = useState(() => new Date());
 
   useEffect(() => {
     if (!auth) return;
@@ -114,6 +120,30 @@ export default function AbsenPage() {
       }
     });
   }, []);
+
+  // sinkronkan jam sekarang secara berkala & saat tab aktif kembali
+  useEffect(() => {
+    const segarkan = () => setSekarang(new Date());
+    const onVis = () => {
+      if (document.visibilityState === "visible") segarkan();
+    };
+    const interval = setInterval(segarkan, 30_000);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
+  // jadwalkan pembaruan tepat pada transisi jam mulai, batas telat (30 mnt), dan tutup otomatis (60 mnt)
+  useEffect(() => {
+    const nowMs = Date.now();
+    const berikutnya = waktuTransisiBerikutnya(semuaSesi, nowMs);
+    if (!berikutnya) return;
+    const delay = Math.min(berikutnya - nowMs, 2_147_483_647);
+    const timeout = setTimeout(() => setSekarang(new Date()), delay);
+    return () => clearTimeout(timeout);
+  }, [semuaSesi, sekarang]);
 
   // profil anggota (nama + tanggal bergabung + status aktif) & cek status admin
   useEffect(() => {
@@ -149,7 +179,7 @@ export default function AbsenPage() {
     };
   }, [user]);
 
-  // sesi yang sedang buka & riwayat sesi tutup
+  // daftar semua sesi dari Firestore; pemisahan buka/tutup mengikuti jam sekarang
   useEffect(() => {
     if (!db) return;
     return onSnapshot(
@@ -160,15 +190,9 @@ export default function AbsenPage() {
           judul: (x.data().judul as string) ?? "(tanpa judul)",
           mulai: (x.data().mulai as Sesi["mulai"]) ?? null,
           status: (x.data().status as Sesi["status"]) ?? "tutup",
+          bukaManual: x.data().bukaManual === true,
         }));
-        const buka = semua
-          .filter((x) => x.status === "buka")
-          .sort((a, b) => (a.mulai?.seconds ?? 0) - (b.mulai?.seconds ?? 0));
-        const tutup = semua
-          .filter((x) => x.status === "tutup")
-          .sort((a, b) => (b.mulai?.seconds ?? 0) - (a.mulai?.seconds ?? 0));
-        setSesi(buka);
-        setSesiTutup(tutup);
+        setSemuaSesi(semua);
         setSesiLoaded(true);
         setLoadErr("");
         // ambil record saya utk tiap sesi hanya jika anggota aktif
@@ -194,6 +218,22 @@ export default function AbsenPage() {
       },
     );
   }, [user, anggotaStatus]);
+
+  const sesi = useMemo(
+    () =>
+      semuaSesi
+        .filter((x) => !isSesiTutup(x, sekarang))
+        .sort((a, b) => (a.mulai?.seconds ?? 0) - (b.mulai?.seconds ?? 0)),
+    [semuaSesi, sekarang],
+  );
+
+  const sesiTutup = useMemo(
+    () =>
+      semuaSesi
+        .filter((x) => isSesiTutup(x, sekarang))
+        .sort((a, b) => (b.mulai?.seconds ?? 0) - (a.mulai?.seconds ?? 0)),
+    [semuaSesi, sekarang],
+  );
 
   const rekapSaya = useMemo(() => {
     let hadir = 0;
@@ -348,8 +388,25 @@ export default function AbsenPage() {
   }
 
   async function checkIn(s: Sesi) {
-    const ok = await simpanAbsen(s, statusKehadiran(s.mulai, new Date()));
-    if (!ok) setErr("Check-in gagal. Kamu mungkin sudah absen atau sesi sudah ditutup.");
+    const sekarangCheck = new Date();
+    if (isSesiTutup(s, sekarangCheck)) {
+      setSekarang(sekarangCheck);
+      setErr(
+        `Sesi rapat sudah ditutup otomatis karena melewati batas ${ABS_AUTO_TUTUP_MIN} menit.`,
+      );
+      return;
+    }
+    if (!sudahJamMulai(s.mulai, sekarangCheck)) {
+      setSekarang(sekarangCheck);
+      setErr(`Check-in baru dibuka mulai ${fmtJam(s.mulai)}.`);
+      return;
+    }
+    const ok = await simpanAbsen(s, statusKehadiran(s.mulai, sekarangCheck));
+    if (!ok) {
+      setErr(
+        "Check-in gagal. Sesi mungkin belum dimulai, sudah ditutup, atau kamu sudah absen.",
+      );
+    }
   }
 
   function bukaFormIzin(sesiId: string) {
@@ -393,6 +450,14 @@ export default function AbsenPage() {
   async function kirimIzin(e: FormEvent, s: Sesi) {
     e.preventDefault();
     if (fotoBusy) return;
+    const sekarangCheck = new Date();
+    if (isSesiTutup(s, sekarangCheck)) {
+      setSekarang(sekarangCheck);
+      setIzinErr(
+        `Sesi rapat sudah ditutup otomatis (${ABS_AUTO_TUTUP_MIN} menit).`,
+      );
+      return;
+    }
     const teks = alasan.trim();
     if (teks.length < 3) {
       setIzinErr("Tuliskan alasan izin minimal 3 karakter.");
@@ -588,6 +653,12 @@ export default function AbsenPage() {
         sesi.map((s) => {
           const r = rekaman[s.id];
           const sudahAda = !!r;
+          const belumMulai = !sudahJamMulai(s.mulai, sekarang);
+          const faseSekarang = !belumMulai && !sudahAda ? statusKehadiran(s.mulai, sekarang) : null;
+          const batasGraceMs = batasGraceTelat(s.mulai);
+          const batasTutupMs = batasTutupOtomatis(s.mulai);
+          const lewatAutoTutup =
+            !!s.bukaManual && batasTutupMs !== null && sekarang.getTime() > batasTutupMs;
           const stInfo = r ? STATUS_INFO[r.status] : null;
           const sedangIzin = izinSesiId === s.id;
           const sedangProses = busySesiId === s.id;
@@ -600,11 +671,16 @@ export default function AbsenPage() {
                   <h2>{s.judul}</h2>
                 </div>
                 <span className="abs-badge" data-st={r?.status ?? ""}>
-                  {stInfo ? stInfo.badge : "Belum absen"}
+                  {stInfo ? stInfo.badge : belumMulai ? "Belum mulai" : "Belum absen"}
                 </span>
               </div>
               <p className="abs-meta">
-                Mulai {fmtJam(s.mulai)} · toleransi ±{ABS_GRACE_MIN} menit
+                Mulai {fmtJam(s.mulai)}
+                {s.bukaManual
+                  ? " · dibuka manual admin"
+                  : batasGraceMs !== null && batasTutupMs !== null
+                    ? ` · hadir s/d ${fmtJamMenit(batasGraceMs)} · telat s/d ${fmtJamMenit(batasTutupMs)} (tutup otomatis)`
+                    : ` · toleransi telat ${ABS_GRACE_MIN} menit`}
                 {r?.masukJam ? "" : r ? " · baru tersimpan" : ""}
               </p>
               <div className="abs-jam">
@@ -736,26 +812,51 @@ export default function AbsenPage() {
                     </div>
                   </form>
                 ) : (
-                  <div className="abs-actions">
-                    <button
-                      type="button"
-                      className="adm-btn abs-cta"
-                      onClick={() => checkIn(s)}
-                      disabled={sedangProses}
-                    >
-                      <span>{sedangProses ? "Memproses…" : "Check-in sekarang"}</span>
-                      <span aria-hidden="true">→</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="adm-btn ghost abs-izin-btn"
-                      onClick={() => bukaFormIzin(s.id)}
-                      disabled={sedangProses}
-                      aria-expanded={sedangIzin}
-                    >
-                      Ajukan izin
-                    </button>
-                  </div>
+                  <>
+                    {belumMulai && (
+                      <p className="abs-wait" role="status">
+                        Check-in baru dibuka pada <strong>{fmtJam(s.mulai)}</strong>. Jika berhalangan, kamu sudah bisa mengajukan izin sekarang.
+                      </p>
+                    )}
+                    {!belumMulai && lewatAutoTutup && (
+                      <p className="abs-wait" role="status">
+                        Sesi dibuka manual oleh admin setelah batas {ABS_AUTO_TUTUP_MIN} menit. Check-in saat ini akan tercatat <strong>Telat</strong>.
+                      </p>
+                    )}
+                    {!belumMulai && !lewatAutoTutup && faseSekarang === "telat" && (
+                      <p className="abs-wait" role="status">
+                        Sudah lewat {ABS_GRACE_MIN} menit dari jam mulai, check-in sekarang akan tercatat <strong>Telat</strong>. Sesi tutup otomatis pukul <strong>{fmtJamMenit(batasTutupMs)}</strong>.
+                      </p>
+                    )}
+                    <div className="abs-actions">
+                      <button
+                        type="button"
+                        className="adm-btn abs-cta"
+                        onClick={() => checkIn(s)}
+                        disabled={sedangProses || belumMulai}
+                      >
+                        <span>
+                          {sedangProses
+                            ? "Memproses…"
+                            : belumMulai
+                              ? "Check-in belum dibuka"
+                              : faseSekarang === "telat"
+                                ? "Check-in sekarang (Telat)"
+                                : "Check-in sekarang"}
+                        </span>
+                        {!belumMulai && <span aria-hidden="true">→</span>}
+                      </button>
+                      <button
+                        type="button"
+                        className="adm-btn ghost abs-izin-btn"
+                        onClick={() => bukaFormIzin(s.id)}
+                        disabled={sedangProses}
+                        aria-expanded={sedangIzin}
+                      >
+                        Ajukan izin
+                      </button>
+                    </div>
+                  </>
                 )
               ) : (
                 <div className="abs-done">

@@ -9983,8 +9983,17 @@ textarea.adm-in {
 
 .adm-btn:disabled {
   opacity: .55;
-  cursor: default;
+  cursor: not-allowed;
   transform: none
+}
+
+.adm-btn:disabled:hover {
+  background: var(--color-blue-3)
+}
+
+.adm-btn.ghost:disabled:hover {
+  background: transparent;
+  border-color: var(--color-light)
 }
 
 .adm-list {
@@ -10783,7 +10792,7 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
 .abs-page {
   max-width: 560px;
   margin: 0 auto;
-  padding: calc(var(--page-top) + 16px) 20px 96px;
+  padding: 36px 20px 96px;
   color: var(--color-blue-1);
   display: flex;
   flex-direction: column;
@@ -11090,6 +11099,22 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 10px
+}
+
+.abs-wait {
+  margin: 0;
+  background: #fef9ec;
+  border: 1px solid #f5d88c;
+  color: #6b4200;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 20px
+}
+
+.abs-wait strong {
+  color: #4a2d00;
+  font-weight: 700
 }
 
 .abs-izin-btn {
@@ -11536,6 +11561,9 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
 }
 
 @media (max-width:640px) {
+  .abs-page {
+    padding: 20px 16px 80px
+  }
   .abs-hero h1 {
     font-size: 26px
   }

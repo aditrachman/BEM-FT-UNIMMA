@@ -1,11 +1,12 @@
 import { Timestamp } from "firebase/firestore";
-import { ABS_GRACE_MIN } from "./konfig";
+import { ABS_AUTO_TUTUP_MIN, ABS_GRACE_MIN } from "./konfig";
 
 export type Sesi = {
   id: string;
   judul: string;
   mulai: Timestamp | null;
   status: "buka" | "tutup";
+  bukaManual?: boolean;
 };
 
 export type AbsenRecord = {
@@ -80,13 +81,91 @@ export async function kompresFotoIzin(file: File): Promise<string> {
   }
 }
 
+/** Cek apakah waktu sekarang sudah memasuki jam mulai sesi */
+export function sudahJamMulai(
+  mulai: Timestamp | null | undefined,
+  sekarang: Date,
+): boolean {
+  if (!mulai) return true;
+  return sekarang.getTime() >= mulai.toDate().getTime();
+}
+
+/** Timestamp (ms) batas akhir toleransi hadir (setelah ini tercatat telat) */
+export function batasGraceTelat(
+  mulai: Timestamp | null | undefined,
+): number | null {
+  if (!mulai) return null;
+  return mulai.toDate().getTime() + ABS_GRACE_MIN * 60_000;
+}
+
+/** Timestamp (ms) saat sesi otomatis ditutup, atau null jika tanpa jam mulai */
+export function batasTutupOtomatis(
+  mulai: Timestamp | null | undefined,
+): number | null {
+  if (!mulai) return null;
+  return mulai.toDate().getTime() + ABS_AUTO_TUTUP_MIN * 60_000;
+}
+
+/** Sesi tertutup jika status="tutup" atau lewat batas tutup otomatis (kecuali dibuka manual) */
+export function isSesiTutup(
+  s: Pick<Sesi, "status" | "mulai" | "bukaManual">,
+  sekarang: Date,
+): boolean {
+  if (s.status === "tutup") return true;
+  if (s.bukaManual) return false;
+  const batas = batasTutupOtomatis(s.mulai);
+  return batas !== null && sekarang.getTime() > batas;
+}
+
+/** True jika sesi tutup karena melewati batas waktu (belum ditutup manual di Firestore) */
+export function isSesiAutoTutup(
+  s: Pick<Sesi, "status" | "mulai" | "bukaManual">,
+  sekarang: Date,
+): boolean {
+  if (s.status === "tutup" || s.bukaManual) return false;
+  const batas = batasTutupOtomatis(s.mulai);
+  return batas !== null && sekarang.getTime() > batas;
+}
+
+/** Cari timestamp transisi berikutnya (jam mulai, batas telat, atau batas tutup otomatis) */
+export function waktuTransisiBerikutnya(
+  sesiList: Pick<Sesi, "status" | "mulai" | "bukaManual">[],
+  nowMs: number,
+): number | null {
+  let terdekat: number | null = null;
+  for (const s of sesiList) {
+    if (s.status !== "buka" || !s.mulai) continue;
+    const mulaiMs = s.mulai.toDate().getTime();
+    const kandidat = [
+      mulaiMs + 250,
+      mulaiMs + ABS_GRACE_MIN * 60_000 + 250,
+      ...(s.bukaManual ? [] : [mulaiMs + ABS_AUTO_TUTUP_MIN * 60_000 + 250]),
+    ];
+    for (const t of kandidat) {
+      if (t > nowMs && (terdekat === null || t < terdekat)) {
+        terdekat = t;
+      }
+    }
+  }
+  return terdekat;
+}
+
+/** Format jam:menit singkat dari Timestamp atau epoch ms */
+export function fmtJamMenit(t: Timestamp | number | null | undefined): string {
+  if (t === null || t === undefined) return "-";
+  const d = typeof t === "number" ? new Date(t) : t.toDate();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(
+    d.getMinutes(),
+  ).padStart(2, "0")}`;
+}
+
 /** hadir kalau check-in <= jam mulai + grace; selain itu telat */
 export function statusKehadiran(
   mulai: Timestamp | null,
   sekarang: Date,
 ): "hadir" | "telat" {
   if (!mulai) return "hadir";
-  const batas = mulai.toDate().getTime() + ABS_GRACE_MIN * 60_000;
+  const batas = batasGraceTelat(mulai)!;
   return sekarang.getTime() > batas ? "telat" : "hadir";
 }
 

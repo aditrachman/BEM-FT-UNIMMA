@@ -13,8 +13,19 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
-import { ABS_GRACE_MIN } from "@/lib/konfig";
-import { fmtJam, csvUnduh, spDariAlpha, type Sesi, type AbsenRecord } from "@/lib/absen";
+import { ABS_AUTO_TUTUP_MIN, ABS_GRACE_MIN } from "@/lib/konfig";
+import {
+  batasTutupOtomatis,
+  csvUnduh,
+  fmtJam,
+  fmtJamMenit,
+  isSesiAutoTutup,
+  isSesiTutup,
+  spDariAlpha,
+  waktuTransisiBerikutnya,
+  type Sesi,
+  type AbsenRecord,
+} from "@/lib/absen";
 import { FotoBuktiModal, type FotoBuktiPreview } from "@/app/components/FotoBuktiModal";
 
 type Anggota = { email: string; nama: string; createdAt?: Timestamp | null };
@@ -36,6 +47,30 @@ export function AbsensiPanel() {
 
   const [sJudul, setSJudul] = useState("");
   const [sWaktu, setSWaktu] = useState("");
+  const [sekarang, setSekarang] = useState(() => new Date());
+
+  useEffect(() => {
+    const segarkan = () => setSekarang(new Date());
+    const onVis = () => {
+      if (document.visibilityState === "visible") segarkan();
+    };
+    const interval = setInterval(segarkan, 30_000);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
+  useEffect(() => {
+    const nowMs = Date.now();
+    const berikutnya = waktuTransisiBerikutnya(sesi, nowMs);
+    if (!berikutnya) return;
+    const delay = Math.min(berikutnya - nowMs, 2_147_483_647);
+    const timeout = setTimeout(() => setSekarang(new Date()), delay);
+    return () => clearTimeout(timeout);
+  }, [sesi, sekarang]);
+
   useEffect(
     () =>
       onSnapshot(
@@ -48,6 +83,7 @@ export function AbsensiPanel() {
                 judul: (x.data().judul as string) ?? "(tanpa judul)",
                 mulai: (x.data().mulai as Sesi["mulai"]) ?? null,
                 status: (x.data().status as Sesi["status"]) ?? "buka",
+                bukaManual: x.data().bukaManual === true,
               }))
               .sort((a, b) => (b.mulai?.seconds ?? 0) - (a.mulai?.seconds ?? 0)),
           ),
@@ -142,8 +178,8 @@ export function AbsensiPanel() {
       hadirPerEmail.get(r.email)!.add(r.sesiId);
     }
 
-    // auto-alpha: sesi tutup tanpa record = alpha (kecuali sesi sebelum anggota bergabung)
-    const tutupSesi = sesi.filter((s) => s.status === "tutup");
+    // auto-alpha: sesi tutup (manual maupun otomatis 60 menit) tanpa record = alpha
+    const tutupSesi = sesi.filter((s) => isSesiTutup(s, sekarang));
     for (const [email, baris] of map) {
       const punya = hadirPerEmail.get(email) ?? new Set<string>();
       const sejakSec = anggotaSejak.get(email) ?? 0;
@@ -164,7 +200,7 @@ export function AbsensiPanel() {
         b[1].hadir + b[1].telat - (a[1].hadir + a[1].telat) ||
         a[1].nama.localeCompare(b[1].nama),
     );
-  }, [anggota, absAll, sesi, sesiById]);
+  }, [anggota, absAll, sesi, sesiById, sekarang]);
 
   async function tambahSesiManual(e: FormEvent) {
     e.preventDefault();
@@ -183,10 +219,23 @@ export function AbsensiPanel() {
   }
 
   async function toggleSesi(s: Sesi) {
+    const sekarangKlik = new Date();
+    const sedangTutup = isSesiTutup(s, sekarangKlik);
+    const batas = batasTutupOtomatis(s.mulai);
+    const lewatBatas = batas !== null && sekarangKlik.getTime() > batas;
+
     try {
-      await updateDoc(doc(db!, "sesi", s.id), {
-        status: s.status === "buka" ? "tutup" : "buka",
-      });
+      if (sedangTutup) {
+        await updateDoc(doc(db!, "sesi", s.id), {
+          status: "buka",
+          bukaManual: lewatBatas ? true : deleteField(),
+        });
+      } else {
+        await updateDoc(doc(db!, "sesi", s.id), {
+          status: "tutup",
+          bukaManual: deleteField(),
+        });
+      }
     } catch {
       setErrs("Gagal ubah status sesi.");
     }
@@ -261,8 +310,14 @@ export function AbsensiPanel() {
     [absSesi],
   );
 
-  const sesiBuka = useMemo(() => sesi.filter((s) => s.status === "buka"), [sesi]);
-  const sesiTutup = useMemo(() => sesi.filter((s) => s.status === "tutup"), [sesi]);
+  const sesiBuka = useMemo(
+    () => sesi.filter((s) => !isSesiTutup(s, sekarang)),
+    [sesi, sekarang],
+  );
+  const sesiTutup = useMemo(
+    () => sesi.filter((s) => isSesiTutup(s, sekarang)),
+    [sesi, sekarang],
+  );
 
   // panel rekap satu sesi: tampil tepat di bawah sesi yang diklik
   function renderRekap(s: Sesi) {
@@ -398,9 +453,11 @@ export function AbsensiPanel() {
       <form onSubmit={tambahSesiManual} className="adm-card">
         <h2 className="adm-cardtitle">Sesi Absen</h2>
         <p className="adm-cardsubtitle">
-          Sesi berstatus <b>buka</b> bisa di-check-in anggota dari /absen.
-          Toleransi telat ±{ABS_GRACE_MIN} menit. Tutup dulu sesi yang sudah
-          kelar supaya rekap terkunci.
+          Sesi berstatus <b>buka</b> muncul di /absen: izin bisa diajukan
+          sebelum maupun saat sesi, check-in terbuka mulai jam <b>Mulai</b>{" "}
+          (0-{ABS_GRACE_MIN} mnt Hadir, {ABS_GRACE_MIN}-{ABS_AUTO_TUTUP_MIN} mnt
+          Telat), dan otomatis tutup setelah {ABS_AUTO_TUTUP_MIN} menit (tetap
+          bisa dibuka manual oleh admin).
         </p>
         <div className="adm-grid">
           <label>
@@ -432,6 +489,7 @@ export function AbsensiPanel() {
       <div className="adm-list" style={{ marginBottom: 28 }}>
         {sesiBuka.slice(0, 30).map((s) => {
           const aktif = pilih === s.id;
+          const batasTutupMs = batasTutupOtomatis(s.mulai);
           return (
             <Fragment key={s.id}>
             <div className={`adm-item${aktif ? " on" : ""}`}>
@@ -439,9 +497,17 @@ export function AbsensiPanel() {
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                   <strong>{s.judul}</strong>
                   <span className="adm-badge aktif">buka</span>
+                  {s.bukaManual && <span className="adm-badge rampung">buka manual</span>}
                   {aktif && <span className="adm-badge" style={{ background: "var(--color-blue-3)", color: "#fff" }}>rekap</span>}
                 </div>
-                <small>{fmtJam(s.mulai)}</small>
+                <small>
+                  {fmtJam(s.mulai)}
+                  {s.bukaManual
+                    ? ` · dibuka manual (lewat batas ${ABS_AUTO_TUTUP_MIN} mnt)`
+                    : batasTutupMs !== null
+                      ? ` · tutup otomatis ${fmtJamMenit(batasTutupMs)}`
+                      : ""}
+                </small>
               </div>
               <div className="adm-row adm-item-actions">
                 <button className="adm-btn small ghost" onClick={() => toggleSesi(s)}>
@@ -555,27 +621,34 @@ export function AbsensiPanel() {
         {errs && <p className="adm-err">{errs}</p>}
       </div>
 
-      {/* ---------- RIWAYAT RAPAT — SESI DITUTUP ---------- */}
+      {/* ---------- RIWAYAT RAPAT: SESI DITUTUP ---------- */}
       <div className="adm-card">
         <h2 className="adm-cardtitle">Riwayat Rapat: Sesi Ditutup</h2>
-        <p className="adm-cardsubtitle">Arsip sesi yang sudah ditutup. Tetap bisa lihat rekap atau buka lagi jika perlu.</p>
+        <p className="adm-cardsubtitle">
+          Arsip sesi yang sudah ditutup (manual maupun otomatis setelah{" "}
+          {ABS_AUTO_TUTUP_MIN} menit). Tetap bisa lihat rekap atau buka manual
+          jika perlu.
+        </p>
         <div className="adm-list" style={{ marginTop: 16 }}>
           {sesiTutup.slice(0, 50).map((s) => {
             const aktif = pilih === s.id;
+            const autoTutup = isSesiAutoTutup(s, sekarang);
             return (
               <Fragment key={s.id}>
               <div className={`adm-item${aktif ? " on" : ""}`} style={{ opacity: aktif ? 1 : 0.92 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                     <strong>{s.judul}</strong>
-                    <span className="adm-badge draft">tutup</span>
+                    <span className="adm-badge draft">
+                      {autoTutup ? "tutup otomatis" : "tutup"}
+                    </span>
                     {aktif && <span className="adm-badge" style={{ background: "var(--color-blue-3)", color: "#fff" }}>rekap</span>}
                   </div>
                   <small>{fmtJam(s.mulai)}</small>
                 </div>
                 <div className="adm-row adm-item-actions">
                   <button className="adm-btn small ghost" onClick={() => toggleSesi(s)}>
-                    Buka lagi
+                    {autoTutup ? "Buka manual" : "Buka lagi"}
                   </button>
                   <button
                     className={`adm-btn small ${aktif ? "" : "ghost"}`}
