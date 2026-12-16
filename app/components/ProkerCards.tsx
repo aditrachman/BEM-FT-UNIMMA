@@ -83,6 +83,7 @@ function ProkerMediaSlider({
         <Image
           alt={title || "Foto program kerja"}
           unoptimized
+          loading="eager"
           src={images[0]}
           width={1200}
           height={675}
@@ -143,6 +144,7 @@ function ProkerMediaSlider({
             <Image
               alt={`${title || "Program kerja"} - foto ${i + 1} dari ${images.length}`}
               unoptimized
+              loading={i === 0 ? "eager" : "lazy"}
               src={src}
               width={1200}
               height={675}
