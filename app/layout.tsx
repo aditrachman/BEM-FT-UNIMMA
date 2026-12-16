@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
+import { PwaRegister } from "./components/PwaRegister";
 import "./globals.css";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -91,7 +92,10 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className={`${plusJakartaSans.variable} page-loaded cta-open`}>{children}</body>
+      <body className={`${plusJakartaSans.variable} page-loaded cta-open`}>
+        <PwaRegister />
+        {children}
+      </body>
     </html>
   );
 }
