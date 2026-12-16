@@ -15,6 +15,8 @@ import {
 import { db } from "@/lib/firebase";
 import {
   DEFAULT_KANBAN_SIE,
+  ekstrakNamaAnggotaAktif,
+  normalisasiSieMembers,
   statusDeadlineTask,
   syncPicAnggotaFromDb,
   type KanbanBoard,
@@ -37,13 +39,15 @@ function parseSieText(text: string): string[] {
 
 export function KanbanPanel() {
   const [boards, setBoards] = useState<KanbanBoard[]>([]);
+  const [anggotaNames, setAnggotaNames] = useState<string[]>([]);
   const [taskStats, setTaskStats] = useState<
-    Record<string, { todo: number; doing: number; done: number; urgent: number }>
+    Record<string, { todo: number; done: number; urgent: number }>
   >({});
 
   const [editId, setEditId] = useState("");
   const [judul, setJudul] = useState("");
   const [sieText, setSieText] = useState(DEFAULT_SIE_TEXT);
+  const [sieMembers, setSieMembers] = useState<Record<string, string[]>>({});
   const [aktif, setAktif] = useState(true);
 
   const [busy, setBusy] = useState(false);
@@ -62,10 +66,12 @@ export function KanbanPanel() {
             const rawSie = Array.isArray(data.sieList)
               ? (data.sieList as unknown[]).filter((s): s is string => typeof s === "string" && !!s.trim())
               : [];
+            const sieList = rawSie.length ? rawSie : [...DEFAULT_KANBAN_SIE];
             return {
               id: d.id,
               judul: (data.judul as string) ?? "(tanpa judul)",
-              sieList: rawSie.length ? rawSie : [...DEFAULT_KANBAN_SIE],
+              sieList,
+              sieMembers: normalisasiSieMembers(data.sieMembers, sieList),
               aktif: data.aktif !== false,
               createdAt: (data.createdAt as Timestamp | undefined) ?? null,
             };
@@ -80,18 +86,28 @@ export function KanbanPanel() {
   useEffect(() => {
     if (!db) return;
     return onSnapshot(
+      collection(db, "anggota"),
+      (snap) => {
+        setAnggotaNames(ekstrakNamaAnggotaAktif(snap.docs.map((d) => d.data())));
+      },
+      () => undefined,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(
       collection(db, "kanban"),
       (snap) => {
         const now = new Date();
-        const counts: Record<string, { todo: number; doing: number; done: number; urgent: number }> = {};
+        const counts: Record<string, { todo: number; done: number; urgent: number }> = {};
         for (const d of snap.docs) {
           const data = d.data();
           const bId = (data.boardId as string) || "_default";
-          const st = (data.status as KanbanStatus) || "todo";
+          const st: KanbanStatus = data.status === "done" ? "done" : "todo";
           const deadline = (data.deadline as string) ?? "";
-          if (!counts[bId]) counts[bId] = { todo: 0, doing: 0, done: 0, urgent: 0 };
-          if (st === "doing") counts[bId].doing++;
-          else if (st === "done") counts[bId].done++;
+          if (!counts[bId]) counts[bId] = { todo: 0, done: 0, urgent: 0 };
+          if (st === "done") counts[bId].done++;
           else counts[bId].todo++;
 
           const dl = statusDeadlineTask({ deadline, status: st }, now);
@@ -104,11 +120,38 @@ export function KanbanPanel() {
   }, []);
 
   const totalByBoard = useMemo(() => taskStats, [taskStats]);
+  const parsedSieList = useMemo(() => parseSieText(sieText), [sieText]);
+
+  function addSieMember(sie: string, nama: string) {
+    const clean = nama.trim();
+    if (!clean) return;
+    setSieMembers((prev) => {
+      const current = prev[sie] ?? [];
+      if (current.some((m) => m.toLowerCase() === clean.toLowerCase())) return prev;
+      return {
+        ...prev,
+        [sie]: [...current, clean].sort((a, b) => a.localeCompare(b, "id")),
+      };
+    });
+  }
+
+  function removeSieMember(sie: string, nama: string) {
+    setSieMembers((prev) => {
+      const next = (prev[sie] ?? []).filter((m) => m !== nama);
+      if (!next.length) {
+        const copy = { ...prev };
+        delete copy[sie];
+        return copy;
+      }
+      return { ...prev, [sie]: next };
+    });
+  }
 
   function resetForm() {
     setEditId("");
     setJudul("");
     setSieText(DEFAULT_SIE_TEXT);
+    setSieMembers({});
     setAktif(true);
     setErr("");
   }
@@ -121,6 +164,7 @@ export function KanbanPanel() {
 
     const j = judul.trim();
     const sieList = parseSieText(sieText);
+    const cleanMembers = normalisasiSieMembers(sieMembers, sieList);
     if (!j) return setErr("Judul kegiatan / Kanban wajib diisi.");
     if (j.length > 120) return setErr("Judul maksimal 120 karakter.");
     if (!sieList.length) return setErr("Minimal harus ada 1 sie / divisi.");
@@ -131,6 +175,7 @@ export function KanbanPanel() {
         await updateDoc(doc(db, "kanban_boards", editId), {
           judul: j,
           sieList,
+          sieMembers: cleanMembers,
           aktif,
         });
         setInfo("Papan Kanban diperbarui ✓");
@@ -138,6 +183,7 @@ export function KanbanPanel() {
         await addDoc(collection(db, "kanban_boards"), {
           judul: j,
           sieList,
+          sieMembers: cleanMembers,
           aktif,
           createdAt: serverTimestamp(),
         });
@@ -231,6 +277,69 @@ export function KanbanPanel() {
             />
           </label>
 
+          {parsedSieList.length > 0 && (
+            <div className="kb-admin-sie-members">
+              <div className="kb-admin-sie-head">
+                <strong>Anggota per Sie (opsional)</strong>
+                <small>Tentukan siapa saja anggota tiap sie agar tampil di papan /kanban.</small>
+              </div>
+              <div className="kb-admin-sie-grid">
+                {parsedSieList.map((sie) => {
+                  const members = sieMembers[sie] ?? [];
+                  const available = anggotaNames.filter(
+                    (n) => !members.some((m) => m.toLowerCase() === n.toLowerCase()),
+                  );
+                  return (
+                    <div key={sie} className="kb-admin-sie-card">
+                      <div className="kb-admin-sie-card-top">
+                        <strong>{sie}</strong>
+                        <span>{members.length} anggota</span>
+                      </div>
+                      <select
+                        className="adm-in"
+                        aria-label={`Tambah anggota untuk ${sie}`}
+                        value=""
+                        onChange={(e) => addSieMember(sie, e.target.value)}
+                      >
+                        <option value="">
+                          {available.length
+                            ? "+ Tambah anggota ke sie…"
+                            : anggotaNames.length
+                              ? "Semua anggota sudah dipilih"
+                              : "Belum ada data anggota"}
+                        </option>
+                        {available.map((nama) => (
+                          <option key={nama} value={nama}>
+                            {nama}
+                          </option>
+                        ))}
+                      </select>
+                      {members.length > 0 ? (
+                        <div className="kb-admin-member-pills">
+                          {members.map((nama) => (
+                            <span key={nama} className="kb-admin-member-pill">
+                              <span>{nama}</span>
+                              <button
+                                type="button"
+                                className="kb-admin-member-x"
+                                aria-label={`Hapus ${nama} dari ${sie}`}
+                                onClick={() => removeSieMember(sie, nama)}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <small className="kb-admin-sie-empty">Belum ada anggota dipilih.</small>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="adm-row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
             <label className="adm-cek">
               <input
@@ -274,7 +383,11 @@ export function KanbanPanel() {
         <h2 className="adm-cardtitle">Daftar Papan Kanban</h2>
         <div className="adm-list">
           {boards.map((b) => {
-            const stat = totalByBoard[b.id] ?? { todo: 0, doing: 0, done: 0, urgent: 0 };
+            const stat = totalByBoard[b.id] ?? { todo: 0, done: 0, urgent: 0 };
+            const totalAnggotaSie = Object.values(b.sieMembers).reduce(
+              (acc, arr) => acc + arr.length,
+              0,
+            );
             return (
               <div key={b.id} className="adm-item">
                 <div style={{ minWidth: 0 }}>
@@ -290,8 +403,9 @@ export function KanbanPanel() {
                     )}
                   </div>
                   <small>
-                    {b.sieList.length} sie · To Do {stat.todo} · Dikerjakan {stat.doing} · Selesai{" "}
-                    {stat.done}
+                    {b.sieList.length} sie
+                    {totalAnggotaSie > 0 ? ` · ${totalAnggotaSie} penugasan anggota` : ""} · To Do{" "}
+                    {stat.todo} · Selesai {stat.done}
                   </small>
                 </div>
                 <div className="adm-row" style={{ flexWrap: "wrap" }}>
@@ -315,6 +429,7 @@ export function KanbanPanel() {
                       setEditId(b.id);
                       setJudul(b.judul);
                       setSieText(b.sieList.join("\n"));
+                      setSieMembers(b.sieMembers);
                       setAktif(b.aktif);
                       setErr("");
                       setInfo("");

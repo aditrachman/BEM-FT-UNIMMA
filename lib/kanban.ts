@@ -10,7 +10,7 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 
-export type KanbanStatus = "todo" | "doing" | "done";
+export type KanbanStatus = "todo" | "done";
 
 export const DEFAULT_KANBAN_SIE = [
   "Sie Acara & Korlap",
@@ -27,6 +27,7 @@ export type KanbanBoard = {
   id: string;
   judul: string;
   sieList: string[];
+  sieMembers: Record<string, string[]>;
   aktif: boolean;
   createdAt: Timestamp | null;
 };
@@ -55,12 +56,6 @@ export const KANBAN_COLUMNS: {
     label: "To Do",
     badgeClass: "is-todo",
     emptyText: "Belum ada tugas di To Do.",
-  },
-  {
-    id: "doing",
-    label: "Dikerjakan",
-    badgeClass: "is-doing",
-    emptyText: "Belum ada tugas yang sedang dikerjakan.",
   },
   {
     id: "done",
@@ -243,6 +238,27 @@ export async function syncPicAnggotaNames(
   } catch {
     // Abaikan jika gagal update mirror board
   }
+}
+
+/** Normalisasi peta anggota per sie dari Firestore atau state form */
+export function normalisasiSieMembers(
+  raw: unknown,
+  allowedSie?: string[],
+): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const allowed = allowedSie ? new Set(allowedSie) : null;
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const sie = k.trim();
+    if (!sie) continue;
+    if (allowed && !allowed.has(sie)) continue;
+    if (!Array.isArray(v)) continue;
+    const clean = gabungNamaPic(
+      v.filter((x): x is string => typeof x === "string"),
+    );
+    if (clean.length) out[sie] = clean;
+  }
+  return out;
 }
 
 /** Baca koleksi anggota dan sinkronkan daftar nama PIC ke kanban_meta/pic */

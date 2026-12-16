@@ -19,6 +19,7 @@ import {
   KANBAN_COLUMNS,
   gabungNamaPic,
   localDateIso,
+  normalisasiSieMembers,
   sieColor,
   statusDeadlineTask,
   type DeadlineStatus,
@@ -31,6 +32,7 @@ const FALLBACK_BOARD: KanbanBoard = {
   id: "_default",
   judul: "Papan Tugas Kepanitiaan",
   sieList: [...DEFAULT_KANBAN_SIE],
+  sieMembers: {},
   aktif: true,
   createdAt: null,
 };
@@ -46,7 +48,6 @@ type FormState = {
 
 const COL_LABEL: Record<KanbanStatus, string> = {
   todo: "To Do",
-  doing: "Dikerjakan",
   done: "Selesai",
 };
 
@@ -165,6 +166,7 @@ export default function KanbanPage() {
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOverCol, setDragOverCol] = useState<KanbanStatus | null>(null);
+  const [membersOpenMobile, setMembersOpenMobile] = useState(false);
 
   useEffect(() => {
     if (!db) return;
@@ -180,6 +182,7 @@ export default function KanbanPage() {
                   (s): s is string => typeof s === "string" && !!s.trim(),
                 )
               : [];
+            const boardSieList = rawSie.length ? rawSie : [...DEFAULT_KANBAN_SIE];
             if (Array.isArray(data.picNames)) {
               for (const n of data.picNames) {
                 if (typeof n === "string" && n.trim()) boardPics.push(n.trim());
@@ -188,7 +191,8 @@ export default function KanbanPage() {
             return {
               id: d.id,
               judul: (data.judul as string) ?? "(tanpa judul)",
-              sieList: rawSie.length ? rawSie : [...DEFAULT_KANBAN_SIE],
+              sieList: boardSieList,
+              sieMembers: normalisasiSieMembers(data.sieMembers, boardSieList),
               aktif: data.aktif !== false,
               createdAt: (data.createdAt as Timestamp | undefined) ?? null,
             };
@@ -220,7 +224,7 @@ export default function KanbanPage() {
             catatan: (data.catatan as string) ?? "",
             pic: (data.pic as string) ?? "",
             deadline: (data.deadline as string) ?? "",
-            status: st === "doing" || st === "done" ? st : "todo",
+            status: st === "done" ? "done" : "todo",
             createdAt: (data.createdAt as Timestamp | undefined) ?? null,
             updatedAt: (data.updatedAt as Timestamp | undefined) ?? null,
           };
@@ -469,17 +473,35 @@ export default function KanbanPage() {
   const grouped = useMemo(() => {
     const map: Record<KanbanStatus, KanbanTask[]> = {
       todo: [],
-      doing: [],
       done: [],
     };
     for (const t of filteredTasks) {
       map[t.status].push(t);
     }
     map.todo.sort(sortTasks);
-    map.doing.sort(sortTasks);
     map.done.sort(sortTasks);
     return map;
   }, [filteredTasks]);
+
+  const totalSieMembersCount = useMemo(
+    () =>
+      sieList.reduce(
+        (acc, sie) => acc + (activeBoard.sieMembers[sie]?.length ?? 0),
+        0,
+      ),
+    [sieList, activeBoard.sieMembers],
+  );
+
+  const selectedSieMembers = useMemo(() => {
+    if (!form.sie) return [];
+    return activeBoard.sieMembers[form.sie] ?? [];
+  }, [form.sie, activeBoard.sieMembers]);
+
+  const remainingAnggotaNames = useMemo(() => {
+    if (!selectedSieMembers.length) return anggotaNames;
+    const inSie = new Set(selectedSieMembers.map((m) => m.toLowerCase()));
+    return anggotaNames.filter((n) => !inSie.has(n.toLowerCase()));
+  }, [anggotaNames, selectedSieMembers]);
 
   function selectBoard(id: string) {
     setSelectedBoardId(id);
@@ -739,9 +761,6 @@ export default function KanbanPage() {
                 To Do: <strong>{grouped.todo.length}</strong>
               </span>
               <span>
-                Dikerjakan: <strong>{grouped.doing.length}</strong>
-              </span>
-              <span>
                 Selesai: <strong>{grouped.done.length}</strong>
               </span>
             </div>
@@ -951,8 +970,86 @@ export default function KanbanPage() {
           <p>Memuat papan Kanban…</p>
         </div>
       ) : (
-        <div className="kb-board">
-          {KANBAN_COLUMNS.map((col, colIdx) => {
+        <div className="kb-workspace">
+          <aside className="kb-members-panel" aria-label="Anggota tiap sie">
+            <div className="kb-members-head">
+              <div>
+                <h2>Anggota Tiap Sie</h2>
+                <p>Klik anggota atau sie untuk filter tugas</p>
+              </div>
+              <Link className="abs-link" href="/admin?tab=kanban">
+                Atur
+              </Link>
+            </div>
+
+            <button
+              type="button"
+              className="kb-members-toggle"
+              aria-expanded={membersOpenMobile}
+              onClick={() => setMembersOpenMobile((v) => !v)}
+            >
+              <span>
+                Anggota Tiap Sie ({totalSieMembersCount > 0 ? `${totalSieMembersCount} orang` : `${sieList.length} sie`})
+              </span>
+              <span>{membersOpenMobile ? "Tutup" : "Lihat"}</span>
+            </button>
+
+            <div className={`kb-members-body ${membersOpenMobile ? "is-open" : ""}`}>
+              {sieList.map((sie) => {
+                const members = activeBoard.sieMembers[sie] ?? [];
+                const badgeStyle = sieColor(sie, sieList);
+                const isSelected = filterSie === sie;
+                return (
+                  <div
+                    key={sie}
+                    className={`kb-sie-member-box ${isSelected ? "is-selected" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className="kb-sie-member-head"
+                      onClick={() => setFilterSie(isSelected ? "" : sie)}
+                    >
+                      <span
+                        className="kb-sie-badge"
+                        style={{
+                          backgroundColor: badgeStyle.bg,
+                          borderColor: badgeStyle.border,
+                          color: badgeStyle.text,
+                        }}
+                      >
+                        {sie}
+                      </span>
+                      <span className="kb-sie-member-count">{members.length}</span>
+                    </button>
+
+                    {members.length > 0 ? (
+                      <div className="kb-member-chips">
+                        {members.map((nama) => {
+                          const activeMember =
+                            cari.trim().toLowerCase() === nama.toLowerCase();
+                          return (
+                            <button
+                              key={nama}
+                              type="button"
+                              className={`kb-member-chip ${activeMember ? "is-active" : ""}`}
+                              onClick={() => setCari(activeMember ? "" : nama)}
+                            >
+                              {nama}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="kb-sie-member-empty">Belum ada anggota</p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+
+          <div className="kb-board">
+            {KANBAN_COLUMNS.map((col, colIdx) => {
             const list = grouped[col.id];
             const prevCol = colIdx > 0 ? KANBAN_COLUMNS[colIdx - 1] : null;
             const nextCol =
@@ -1148,6 +1245,7 @@ export default function KanbanPage() {
               </section>
             );
           })}
+          </div>
         </div>
       )}
 
@@ -1220,11 +1318,32 @@ export default function KanbanPage() {
                   {form.pic && !anggotaNames.includes(form.pic) && (
                     <option value={form.pic}>{form.pic}</option>
                   )}
-                  {anggotaNames.map((nama) => (
-                    <option key={nama} value={nama}>
-                      {nama}
-                    </option>
-                  ))}
+                  {selectedSieMembers.length > 0 ? (
+                    <>
+                      <optgroup label={`Anggota ${form.sie}`}>
+                        {selectedSieMembers.map((nama) => (
+                          <option key={`sie-${nama}`} value={nama}>
+                            {nama}
+                          </option>
+                        ))}
+                      </optgroup>
+                      {remainingAnggotaNames.length > 0 && (
+                        <optgroup label="Anggota lainnya">
+                          {remainingAnggotaNames.map((nama) => (
+                            <option key={nama} value={nama}>
+                              {nama}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </>
+                  ) : (
+                    anggotaNames.map((nama) => (
+                      <option key={nama} value={nama}>
+                        {nama}
+                      </option>
+                    ))
+                  )}
                 </select>
               </label>
 
