@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { collection, getDocs } from "firebase/firestore";
 import { db } from "@/lib/firebase";
@@ -10,10 +10,182 @@ type Post = {
   id: string;
   title: string;
   description: string;
-  imageUrl: string;
+  images: string[];
   date: string;
   categoryTitle: string;
 };
+
+function ekstrakGambarProker(x: Record<string, unknown>): string[] {
+  const fromList = Array.isArray(x.gambarList)
+    ? x.gambarList
+        .filter((u): u is string => typeof u === "string" && !!u.trim())
+        .map((u) => imageUrlTampil(u))
+        .filter(Boolean)
+    : [];
+  if (fromList.length > 0) return fromList.slice(0, 4);
+  const single = typeof x.gambar === "string" ? imageUrlTampil(x.gambar) : "";
+  return single ? [single] : [];
+}
+
+function ProkerMediaSlider({
+  images,
+  title,
+  staggerMs = 0,
+}: {
+  images: string[];
+  title: string;
+  staggerMs?: number;
+}) {
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const touchStartX = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (images.length <= 1 || paused || hovered) return;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const startDelay = setTimeout(() => {
+      timer = setInterval(() => {
+        if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+          return;
+        }
+        setIndex((prev) => (prev + 1) % images.length);
+      }, 2000);
+    }, staggerMs);
+
+    return () => {
+      clearTimeout(startDelay);
+      if (timer) clearInterval(timer);
+    };
+  }, [images.length, paused, hovered, staggerMs]);
+
+  if (images.length === 0) {
+    return (
+      <div className="relative w-full">
+        <div className="aspect-video w-full rounded-2xl bg-gray-100 sm:aspect-2/1 lg:aspect-3/2" />
+        <div className="pointer-events-none absolute inset-0 rounded-2xl inset-ring inset-ring-gray-900/10" />
+      </div>
+    );
+  }
+
+  if (images.length === 1) {
+    return (
+      <div className="relative w-full">
+        {/* ponytail: unoptimized — URL gambar bebas (Drive/lh3/domain
+            external dari admin), remotePatterns Next gak bisa nutup itu. */}
+        <Image
+          alt={title || "Foto program kerja"}
+          unoptimized
+          src={images[0]}
+          width={1200}
+          height={675}
+          referrerPolicy="no-referrer"
+          className="aspect-video w-full rounded-2xl bg-gray-100 object-cover sm:aspect-2/1 lg:aspect-3/2 h-auto"
+        />
+        <div className="pointer-events-none absolute inset-0 rounded-2xl inset-ring inset-ring-gray-900/10" />
+      </div>
+    );
+  }
+
+  const activeIdx = index % images.length;
+
+  function prevSlide() {
+    setIndex((prev) => (prev - 1 + images.length) % images.length);
+  }
+
+  function nextSlide() {
+    setIndex((prev) => (prev + 1) % images.length);
+  }
+
+  return (
+    <div
+      className="proker-slider relative w-full overflow-hidden rounded-2xl bg-gray-100 aspect-video sm:aspect-2/1 lg:aspect-3/2"
+      role="region"
+      aria-roledescription="carousel"
+      aria-label={`Galeri foto ${title}`}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onFocus={() => setHovered(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setHovered(false);
+      }}
+      onTouchStart={(e) => {
+        touchStartX.current = e.touches[0]?.clientX ?? null;
+      }}
+      onTouchEnd={(e) => {
+        const start = touchStartX.current;
+        const end = e.changedTouches[0]?.clientX ?? null;
+        touchStartX.current = null;
+        if (start === null || end === null) return;
+        const diff = start - end;
+        if (Math.abs(diff) < 36) return;
+        if (diff > 0) nextSlide();
+        else prevSlide();
+      }}
+    >
+      <div
+        className="proker-slider-track"
+        style={{ transform: `translate3d(-${activeIdx * 100}%, 0, 0)` }}
+      >
+        {images.map((src, i) => (
+          <div
+            key={`${src}-${i}`}
+            className="proker-slider-slide"
+            aria-hidden={i !== activeIdx}
+          >
+            <Image
+              alt={`${title || "Program kerja"} - foto ${i + 1} dari ${images.length}`}
+              unoptimized
+              src={src}
+              width={1200}
+              height={675}
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+            />
+          </div>
+        ))}
+      </div>
+
+      <div className="pointer-events-none absolute inset-0 rounded-2xl inset-ring inset-ring-gray-900/10" />
+
+      <div className="proker-slider-bar">
+        <button
+          type="button"
+          className="proker-slider-btn"
+          aria-label="Foto sebelumnya"
+          onClick={prevSlide}
+        >
+          ‹
+        </button>
+
+        <button
+          type="button"
+          className="proker-slider-btn"
+          aria-label={paused ? "Lanjutkan slide otomatis" : "Jeda slide otomatis"}
+          onClick={() => setPaused((p) => !p)}
+        >
+          {paused ? "▶" : "❚❚"}
+        </button>
+
+        <button
+          type="button"
+          className="proker-slider-btn"
+          aria-label="Foto berikutnya"
+          onClick={nextSlide}
+        >
+          ›
+        </button>
+      </div>
+    </div>
+  );
+}
 
 
 function formatTanggal(d: Date): string {
@@ -54,7 +226,7 @@ useEffect(() => {
                 id: d.id,
                 title: x.judul ?? "",
                 description: x.deskripsi ?? "",
-                imageUrl: x.gambar ?? "",
+                images: ekstrakGambarProker(x),
                 date: x.tanggal?.toDate ? formatTanggal(x.tanggal.toDate()) : "",
                 categoryTitle: x.kategori ?? "",
               } as Post,
@@ -88,33 +260,16 @@ useEffect(() => {
     <div className="pb-24 sm:pb-32">
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
         <div className="mx-auto grid max-w-2xl grid-cols-1 gap-x-8 gap-y-20 lg:mx-0 lg:max-w-none lg:grid-cols-3">
-          {posts.map((post) => (
+          {posts.map((post, idx) => (
             <article
               key={post.id}
               className="flex flex-col items-start justify-between"
             >
-              <div className="relative w-full">
-                {imageUrlTampil(post.imageUrl) ? (
-                  // ponytail: unoptimized — URL gambar bebas (Drive/lh3/domain
-                  // external dari admin), remotePatterns Next gak bisa nutup itu.
-                  <Image
-                    alt=""
-                    unoptimized
-                    src={imageUrlTampil(post.imageUrl)}
-                    width={1200}
-                    height={675}
-                    // ponytail: h-auto biar aspect-ratio CSS menang (height attr
-                    // jadi presentational hint = fixed 675px tanpa ini);
-                    // no-referrer biar lh3 Google gak balas 429 utk referer
-                    // localhost (429 HTML → diblokir Chromium ORB).
-                    referrerPolicy="no-referrer"
-                    className="aspect-video w-full rounded-2xl bg-gray-100 object-cover sm:aspect-2/1 lg:aspect-3/2 h-auto"
-                  />
-                ) : (
-                  <div className="aspect-video w-full rounded-2xl bg-gray-100 sm:aspect-2/1 lg:aspect-3/2" />
-                )}
-                <div className="absolute inset-0 rounded-2xl inset-ring inset-ring-gray-900/10" />
-              </div>
+              <ProkerMediaSlider
+                images={post.images}
+                title={post.title}
+                staggerMs={idx * 700}
+              />
               <div className="flex max-w-xl grow flex-col justify-between">
                 <div className="mt-8 flex items-center gap-x-4 text-xs">
                   {post.date && (
