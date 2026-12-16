@@ -12,6 +12,7 @@ import {
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { auth } from "@/lib/firebase-auth";
+import { syncPicAnggotaFromDb } from "@/lib/kanban";
 import { KoleksiPanel } from "./KoleksiPanel";
 import { AnggotaPanel } from "./AnggotaPanel";
 import { PengurusPanel } from "./PengurusPanel";
@@ -67,6 +68,12 @@ export default function AdminPage() {
       hidup = false;
     };
   }, [user]);
+
+  // sinkronkan daftar nama anggota aktif ke kanban_meta/pic untuk pilihan PIC di /kanban
+  useEffect(() => {
+    if (!db || role !== "admin") return;
+    void syncPicAnggotaFromDb(db);
+  }, [role]);
 
   if (!auth || !db)
     return (

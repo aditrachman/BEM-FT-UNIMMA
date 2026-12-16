@@ -1,4 +1,14 @@
-import type { Timestamp } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  type Firestore,
+  type Timestamp,
+} from "firebase/firestore";
 
 export type KanbanStatus = "todo" | "doing" | "done";
 
@@ -161,4 +171,87 @@ export function statusDeadlineTask(
     shortLabel: "",
     detailLabel: "",
   };
+}
+
+/** Gabungkan beberapa daftar nama PIC secara unik (case-insensitive) dan urut abjad */
+export function gabungNamaPic(...lists: string[][]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const list of lists) {
+    for (const raw of list) {
+      const nama = typeof raw === "string" ? raw.trim() : "";
+      if (!nama) continue;
+      const key = nama.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(nama);
+    }
+  }
+  return out.sort((a, b) => a.localeCompare(b, "id"));
+}
+
+function sameStringArray(a: string[] | null, b: string[]): boolean {
+  return !!a && a.length === b.length && a.every((val, idx) => val === b[idx]);
+}
+
+/** Ekstrak daftar nama anggota aktif unik dan urut abjad untuk pilihan PIC Kanban */
+export function ekstrakNamaAnggotaAktif(
+  items: { nama?: unknown; aktif?: unknown }[],
+): string[] {
+  const rawNames: string[] = [];
+  for (const item of items) {
+    if (item.aktif === false) continue;
+    if (typeof item.nama === "string" && item.nama.trim()) {
+      rawNames.push(item.nama);
+    }
+  }
+  return gabungNamaPic(rawNames);
+}
+
+/** Sinkronkan daftar nama PIC anggota ke dokumen publik kanban_meta/pic (tanpa email) dan mirror ke kanban_boards */
+export async function syncPicAnggotaNames(
+  db: Firestore,
+  names: string[],
+): Promise<void> {
+  const cleanNames = gabungNamaPic(names);
+  try {
+    const ref = doc(db, "kanban_meta", "pic");
+    const existing = await getDoc(ref);
+    const prev = existing.exists() && Array.isArray(existing.data().names)
+      ? (existing.data().names as unknown[]).filter((x): x is string => typeof x === "string")
+      : null;
+    if (!sameStringArray(prev, cleanNames)) {
+      await setDoc(ref, { names: cleanNames, updatedAt: serverTimestamp() });
+    }
+  } catch {
+    // Abaikan jika rules kanban_meta belum dipublish atau offline
+  }
+
+  // Fallback mirror ke kanban_boards (sudah public-read & admin-write di Firestore Rules aktif)
+  try {
+    const boardsSnap = await getDocs(collection(db, "kanban_boards"));
+    await Promise.all(
+      boardsSnap.docs.map(async (d) => {
+        const raw = d.data().picNames;
+        const prev = Array.isArray(raw)
+          ? raw.filter((x): x is string => typeof x === "string")
+          : null;
+        if (sameStringArray(prev, cleanNames)) return;
+        await updateDoc(d.ref, { picNames: cleanNames });
+      }),
+    );
+  } catch {
+    // Abaikan jika gagal update mirror board
+  }
+}
+
+/** Baca koleksi anggota dan sinkronkan daftar nama PIC ke kanban_meta/pic */
+export async function syncPicAnggotaFromDb(db: Firestore): Promise<void> {
+  try {
+    const snap = await getDocs(collection(db, "anggota"));
+    const names = ekstrakNamaAnggotaAktif(snap.docs.map((d) => d.data()));
+    await syncPicAnggotaNames(db, names);
+  } catch {
+    // Abaikan jika gagal membaca anggota
+  }
 }

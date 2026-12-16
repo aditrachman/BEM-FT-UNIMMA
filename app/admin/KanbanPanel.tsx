@@ -16,6 +16,7 @@ import { db } from "@/lib/firebase";
 import {
   DEFAULT_KANBAN_SIE,
   statusDeadlineTask,
+  syncPicAnggotaFromDb,
   type KanbanBoard,
   type KanbanStatus,
 } from "@/lib/kanban";
@@ -140,6 +141,7 @@ export function KanbanPanel() {
           aktif,
           createdAt: serverTimestamp(),
         });
+        void syncPicAnggotaFromDb(db);
         setInfo("Papan Kanban baru dibuat ✓");
       }
       resetForm();

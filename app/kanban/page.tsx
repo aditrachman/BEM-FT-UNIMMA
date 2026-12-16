@@ -17,6 +17,7 @@ import { PERIODE_AKTIF } from "@/lib/konfig";
 import {
   DEFAULT_KANBAN_SIE,
   KANBAN_COLUMNS,
+  gabungNamaPic,
   localDateIso,
   sieColor,
   statusDeadlineTask,
@@ -117,6 +118,8 @@ export default function KanbanPage() {
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [tasksLoaded, setTasksLoaded] = useState(false);
   const [err, setErr] = useState("");
+  const [metaPicNames, setMetaPicNames] = useState<string[]>([]);
+  const [boardPicNames, setBoardPicNames] = useState<string[]>([]);
   const [pengurusNames, setPengurusNames] = useState<string[]>([]);
 
   const [cari, setCari] = useState("");
@@ -168,6 +171,7 @@ export default function KanbanPage() {
     return onSnapshot(
       collection(db, "kanban_boards"),
       (snap) => {
+        const boardPics: string[] = [];
         const list: KanbanBoard[] = snap.docs
           .map((d) => {
             const data = d.data();
@@ -176,6 +180,11 @@ export default function KanbanPage() {
                   (s): s is string => typeof s === "string" && !!s.trim(),
                 )
               : [];
+            if (Array.isArray(data.picNames)) {
+              for (const n of data.picNames) {
+                if (typeof n === "string" && n.trim()) boardPics.push(n.trim());
+              }
+            }
             return {
               id: d.id,
               judul: (data.judul as string) ?? "(tanpa judul)",
@@ -186,6 +195,7 @@ export default function KanbanPage() {
           })
           .sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
         setBoards(list);
+        setBoardPicNames(boardPics);
         setBoardsLoaded(true);
       },
       () => {
@@ -231,22 +241,50 @@ export default function KanbanPage() {
   useEffect(() => {
     if (!db) return;
     return onSnapshot(
+      doc(db, "kanban_meta", "pic"),
+      (snap) => {
+        if (!snap.exists()) {
+          setMetaPicNames([]);
+          return;
+        }
+        const raw = snap.data().names;
+        if (!Array.isArray(raw)) {
+          setMetaPicNames([]);
+          return;
+        }
+        const names = raw
+          .filter((n): n is string => typeof n === "string" && !!n.trim())
+          .map((n) => n.trim());
+        setMetaPicNames(names);
+      },
+      () => setMetaPicNames([]),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!db) return;
+    return onSnapshot(
       collection(db, "pengurus"),
       (snap) => {
-        const names = new Set<string>();
+        const names: string[] = [];
         for (const d of snap.docs) {
           const data = d.data();
           const periode = (data.periode as string) ?? "";
           const nama = ((data.nama as string) ?? "").trim();
           if (nama && (!periode || periode === PERIODE_AKTIF)) {
-            names.add(nama);
+            names.push(nama);
           }
         }
-        setPengurusNames([...names].sort((a, b) => a.localeCompare(b)));
+        setPengurusNames(names);
       },
       () => undefined,
     );
   }, []);
+
+  const anggotaNames = useMemo(() => {
+    const fromAnggota = gabungNamaPic(metaPicNames, boardPicNames);
+    return fromAnggota.length > 0 ? fromAnggota : gabungNamaPic(pengurusNames);
+  }, [metaPicNames, boardPicNames, pengurusNames]);
 
   useEffect(() => {
     if (!formOpen) return;
@@ -1173,19 +1211,21 @@ export default function KanbanPage() {
 
               <label>
                 PIC (Penanggung Jawab)
-                <input
+                <select
                   className="adm-in"
-                  maxLength={80}
-                  list="kb-pengurus-list"
-                  placeholder="Nama PIC (opsional)"
                   value={form.pic}
                   onChange={(e) => setForm((p) => ({ ...p, pic: e.target.value }))}
-                />
-                <datalist id="kb-pengurus-list">
-                  {pengurusNames.map((nama) => (
-                    <option key={nama} value={nama} />
+                >
+                  <option value="">(Tanpa PIC)</option>
+                  {form.pic && !anggotaNames.includes(form.pic) && (
+                    <option value={form.pic}>{form.pic}</option>
+                  )}
+                  {anggotaNames.map((nama) => (
+                    <option key={nama} value={nama}>
+                      {nama}
+                    </option>
                   ))}
-                </datalist>
+                </select>
               </label>
 
               <label>

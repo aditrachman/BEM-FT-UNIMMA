@@ -10,6 +10,7 @@ import {
   setDoc,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { ekstrakNamaAnggotaAktif, syncPicAnggotaNames } from "@/lib/kanban";
 
 type Anggota = {
   email: string;
@@ -32,18 +33,19 @@ export function AnggotaPanel() {
     () =>
       onSnapshot(
         collection(db!, "anggota"),
-        (s) =>
-          setRows(
-            s.docs
-              .map((x) => ({
-                email: x.id,
-                nama: (x.data().nama as string) ?? "",
-                jabatan: (x.data().jabatan as string) ?? "",
-                departemen: (x.data().departemen as string) ?? "",
-                aktif: x.data().aktif !== false,
-              }))
-              .sort((a, b) => a.nama.localeCompare(b.nama)),
-          ),
+        (s) => {
+          const list = s.docs
+            .map((x) => ({
+              email: x.id,
+              nama: (x.data().nama as string) ?? "",
+              jabatan: (x.data().jabatan as string) ?? "",
+              departemen: (x.data().departemen as string) ?? "",
+              aktif: x.data().aktif !== false,
+            }))
+            .sort((a, b) => a.nama.localeCompare(b.nama));
+          setRows(list);
+          void syncPicAnggotaNames(db!, ekstrakNamaAnggotaAktif(list));
+        },
         () => setErr("Gagal memuat daftar anggota."),
       ),
     [],
