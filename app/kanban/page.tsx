@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import {
   addDoc,
   collection,
@@ -117,6 +118,7 @@ function sortTasks(a: KanbanTask, b: KanbanTask): number {
 }
 
 export default function KanbanPage() {
+  const router = useRouter();
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [member, setMember] = useState<{ nama: string; admin: boolean } | null | undefined>(undefined);
 
@@ -336,6 +338,11 @@ export default function KanbanPage() {
     if (!auth) return;
     return onAuthStateChanged(auth, (u) => setUser(u));
   }, []);
+
+  // Kanban is member-only; reuse the Absensi login instead of a second form.
+  useEffect(() => {
+    if (user === null) router.replace("/absen");
+  }, [user, router]);
 
   useEffect(() => {
     if (!db || user === undefined) return;
@@ -804,33 +811,7 @@ export default function KanbanPage() {
     );
   }
 
-  if (!user) {
-    return (
-      <div className="kb-page">
-        <header className="abs-hero abs-hero--compact">
-          <div className="abs-hero-row">
-            <Link className="abs-link" href="/">
-              ← Web utama
-            </Link>
-          </div>
-        </header>
-        <div className="abs-kartu abs-kartu--empty">
-          <h3>Kanban khusus anggota</h3>
-          <p className="adm-note" style={{ margin: 0 }}>
-            Masuk sekali di halaman Absensi. Setelah itu Kanban langsung
-            terbuka, tidak perlu login lagi.
-          </p>
-          <Link
-            className="adm-btn full"
-            href="/absen"
-            style={{ display: "flex", alignItems: "center", textDecoration: "none" }}
-          >
-            Masuk lewat Absensi
-          </Link>
-        </div>
-      </div>
-    );
-  }
+  if (!user) return null;
 
   if (member === undefined) {
     return (
