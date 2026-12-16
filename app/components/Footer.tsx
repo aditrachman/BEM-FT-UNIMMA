@@ -50,6 +50,13 @@ export default function Footer() {
                   <div className="button-module-scss-module__REpPyW__wrapper primary"><a className="primary" href={WA_LINK} target="_blank" rel="noopener noreferrer"><span><em>Kontak</em><em>Kontak</em></span></a></div>
                 </div>
               </div>
+              <div><strong className="color-blue-2">Internal</strong>
+                <ul>
+                  <li><Link href="/admin">Admin</Link></li>
+                  <li><Link href="/absen">Absen</Link></li>
+                  <li><Link href="/kanban">Kanban</Link></li>
+                </ul>
+              </div>
             </div>
           </div>
           <div className="footer-module-scss-module__Wscpia__bottom">
