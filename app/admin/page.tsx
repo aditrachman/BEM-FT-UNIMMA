@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   onAuthStateChanged,
   sendPasswordResetEmail,
@@ -23,16 +24,17 @@ import { KanbanPanel } from "./KanbanPanel";
 
 type MenuTab = "proker" | "info" | "pengurus" | "visimisi" | "anggota" | "absensi" | "kanban" | "aspirasi";
 
-export default function AdminPage() {
+const TAB_VALID: MenuTab[] = ["proker", "info", "pengurus", "visimisi", "anggota", "absensi", "kanban", "aspirasi"];
+
+function AdminPanel() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  const searchParams = useSearchParams();
   const [tab, setTab] = useState<MenuTab>(() => {
-    if (typeof window === "undefined") return "proker";
-    const valid: MenuTab[] = ["proker", "info", "pengurus", "visimisi", "anggota", "absensi", "kanban", "aspirasi"];
+    const q = searchParams.get("tab") as MenuTab | null;
+    if (q && TAB_VALID.includes(q)) return q;
     try {
-      const q = new URLSearchParams(window.location.search).get("tab") as MenuTab | null;
-      if (q && valid.includes(q)) return q;
       const ls = localStorage.getItem("admin-tab") as MenuTab | null;
-      if (ls && valid.includes(ls)) return ls;
+      if (ls && TAB_VALID.includes(ls)) return ls;
     } catch {}
     return "proker";
   });
@@ -303,4 +305,12 @@ function TendangKeAbsen() {
     };
   }, []);
   return null;
+}
+
+export default function AdminPage() {
+  return (
+    <Suspense fallback={null}>
+      <AdminPanel />
+    </Suspense>
+  );
 }
