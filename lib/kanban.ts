@@ -39,6 +39,7 @@ export type KanbanTask = {
   judul: string;
   sie: string;
   catatan: string;
+  foto: string;
   pic: string;
   deadline: string;
   status: KanbanStatus;

@@ -12511,6 +12511,15 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
   cursor: grabbing;
 }
 
+.kb-card-photo {
+  width: 100%;
+  max-height: 180px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid var(--color-light);
+  display: block;
+}
+
 .kb-card-sie-row {
   display: flex;
   align-items: center;

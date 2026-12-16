@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import {
   addDoc,
   collection,
@@ -13,6 +14,7 @@ import {
   type Timestamp,
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { imageUrlTampil } from "@/lib/imageUrl";
 import { PERIODE_AKTIF } from "@/lib/konfig";
 import {
   DEFAULT_KANBAN_SIE,
@@ -43,6 +45,7 @@ type FormState = {
   judul: string;
   sie: string;
   catatan: string;
+  foto: string;
   pic: string;
   deadline: string;
   status: KanbanStatus;
@@ -158,6 +161,7 @@ export default function KanbanPage() {
     judul: "",
     sie: DEFAULT_KANBAN_SIE[0],
     catatan: "",
+    foto: "",
     pic: "",
     deadline: "",
     status: "todo",
@@ -224,6 +228,7 @@ export default function KanbanPage() {
             judul: (data.judul as string) ?? "(tanpa judul)",
             sie: (data.sie as string) ?? "",
             catatan: (data.catatan as string) ?? "",
+            foto: (data.foto as string) ?? "",
             pic: (data.pic as string) ?? "",
             deadline: (data.deadline as string) ?? "",
             status: st === "done" ? "done" : "todo",
@@ -588,6 +593,7 @@ export default function KanbanPage() {
       judul: "",
       sie: filterSie || sieList[0] || DEFAULT_KANBAN_SIE[0],
       catatan: "",
+      foto: "",
       pic: "",
       deadline: "",
       status: defaultStatus,
@@ -602,6 +608,7 @@ export default function KanbanPage() {
       judul: task.judul,
       sie: task.sie || sieList[0] || DEFAULT_KANBAN_SIE[0],
       catatan: task.catatan,
+      foto: task.foto,
       pic: task.pic,
       deadline: task.deadline,
       status: task.status,
@@ -622,6 +629,7 @@ export default function KanbanPage() {
     const judul = form.judul.trim();
     const sie = form.sie.trim();
     const catatan = form.catatan.trim();
+    const foto = form.foto.trim();
     const pic = form.pic.trim();
     const deadline = form.deadline.trim();
 
@@ -629,6 +637,7 @@ export default function KanbanPage() {
     if (judul.length > 140) return setFormErr("Judul maksimal 140 karakter.");
     if (sie.length > 60) return setFormErr("Nama sie maksimal 60 karakter.");
     if (catatan.length > 500) return setFormErr("Catatan maksimal 500 karakter.");
+    if (foto.length > 500) return setFormErr("URL foto maksimal 500 karakter.");
     if (pic.length > 80) return setFormErr("Nama PIC maksimal 80 karakter.");
 
     setBusy(true);
@@ -639,6 +648,7 @@ export default function KanbanPage() {
         judul,
         sie,
         catatan,
+        foto,
         pic,
         deadline,
         status: form.status,
@@ -1189,6 +1199,19 @@ export default function KanbanPage() {
                             <p className="kb-card-note">{task.catatan}</p>
                           )}
 
+                          {task.foto && (
+                            <Image
+                              src={imageUrlTampil(task.foto)}
+                              alt={`Foto ${task.judul}`}
+                              width={600}
+                              height={400}
+                              unoptimized
+                              loading="lazy"
+                              referrerPolicy="no-referrer"
+                              className="kb-card-photo"
+                            />
+                          )}
+
                           {(task.pic || task.deadline) && (
                             <div className="kb-card-meta">
                               {task.pic && (
@@ -1423,6 +1446,16 @@ export default function KanbanPage() {
                 placeholder="Detail kebutuhan, checklist singkat, atau link dokumen…"
                 value={form.catatan}
                 onChange={(e) => setForm((p) => ({ ...p, catatan: e.target.value }))}
+              />
+            </label>
+
+            <label>
+              Foto (opsional)
+              <input
+                className="adm-in"
+                placeholder="https://… (link foto)"
+                value={form.foto}
+                onChange={(e) => setForm((p) => ({ ...p, foto: e.target.value }))}
               />
             </label>
 
