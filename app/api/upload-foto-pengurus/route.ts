@@ -6,6 +6,17 @@ export const runtime = "nodejs";
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY;
 const PROJECT_ID = process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
 const MAX_BYTES = 5_000_000; // 5 MB
+const DOKUMEN_TYPES = new Set([
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "text/plain",
+  "text/csv",
+]);
 
 // Verifikasi ID token Firebase via REST (tanpa admin SDK / service account).
 async function verifikasiToken(idToken: string): Promise<string | null> {
@@ -45,6 +56,21 @@ async function cekAdmin(email: string, idToken: string): Promise<boolean> {
   }
 }
 
+// Anggota aktif boleh upload foto tugas Kanban. Rules anggota membolehkan get publik.
+async function cekAnggotaAktif(email: string, idToken: string): Promise<boolean> {
+  try {
+    const r = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/anggota/${encodeURIComponent(email)}?key=${API_KEY}`,
+      { headers: { Authorization: `Bearer ${idToken}` } },
+    );
+    if (r.status !== 200) return false;
+    const j = await r.json();
+    return j.fields?.aktif?.booleanValue === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(req: Request) {
   const authz = req.headers.get("authorization");
   const idToken = authz?.replace(/^Bearer\s+/i, "");
@@ -54,13 +80,6 @@ export async function POST(req: Request) {
   const email = await verifikasiToken(idToken);
   if (!email)
     return NextResponse.json({ error: "Token tidak valid." }, { status: 401 });
-
-  const admin = await cekAdmin(email, idToken);
-  if (!admin)
-    return NextResponse.json(
-      { error: "Anda bukan admin terdaftar." },
-      { status: 403 },
-    );
 
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
     return NextResponse.json(
@@ -73,16 +92,42 @@ export async function POST(req: Request) {
   const file = form.get("file");
   const rawFolder = form.get("folder");
   const folder =
-    rawFolder === "proker" || rawFolder === "info" || rawFolder === "pengurus"
+    rawFolder === "proker" ||
+    rawFolder === "info" ||
+    rawFolder === "pengurus" ||
+    rawFolder === "kanban"
       ? rawFolder
       : "pengurus";
+
+  // Folder kanban boleh diisi anggota aktif; folder lain khusus admin.
+  const boleh =
+    folder === "kanban"
+      ? (await cekAnggotaAktif(email, idToken)) || (await cekAdmin(email, idToken))
+      : await cekAdmin(email, idToken);
+  if (!boleh)
+    return NextResponse.json(
+      { error: "Tidak punya izin upload ke folder ini." },
+      { status: 403 },
+    );
+
   if (!(file instanceof File))
     return NextResponse.json({ error: "Field 'file' kosong." }, { status: 400 });
-  if (!file.type.startsWith("image/"))
-    return NextResponse.json({ error: "Hanya file gambar." }, { status: 400 });
-  if (file.size > MAX_BYTES)
+
+  const gambar = file.type.startsWith("image/");
+  // Dokumen untuk lampiran tugas Kanban. Ekstensi jadi cadangan saat browser
+  // tidak mengirim MIME (mis. beberapa file dari Google Drive).
+  const dokumen =
+    folder === "kanban" &&
+    (DOKUMEN_TYPES.has(file.type) ||
+      /\.(pdf|docx?|xlsx?|pptx?|txt|csv)$/i.test(file.name));
+  if (!gambar && !dokumen)
     return NextResponse.json(
-      { error: "Ukuran maksimal 5 MB." },
+      { error: "Hanya gambar, PDF, Word, Excel, PowerPoint, atau teks." },
+      { status: 400 },
+    );
+  if (file.size > (gambar ? MAX_BYTES : 4_000_000))
+    return NextResponse.json(
+      { error: gambar ? "Ukuran maksimal 5 MB." : "Dokumen maksimal 4 MB." },
       { status: 413 },
     );
 
@@ -91,7 +136,7 @@ export async function POST(req: Request) {
     const blob = await put(`${folder}/${Date.now()}-${namaAman}`, file, {
       access: "public",
       addRandomSuffix: true,
-      contentType: file.type,
+      contentType: file.type || "application/octet-stream",
       token: process.env.BLOB_READ_WRITE_TOKEN,
     });
     return NextResponse.json({ url: blob.url });

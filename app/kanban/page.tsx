@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -54,6 +61,8 @@ type FormState = {
   sie: string;
   catatan: string;
   foto: string;
+  dokumen: string;
+  dokumenNama: string;
   pic: string;
   deadline: string;
   status: KanbanStatus;
@@ -117,6 +126,35 @@ function sortTasks(a: KanbanTask, b: KanbanTask): number {
   return (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0);
 }
 
+// Turunkan resolusi foto kamera HP supaya lolos batas 5 MB di endpoint upload.
+async function kompresGambar(file: File): Promise<File> {
+  if (!file.type.startsWith("image/") || file.type === "image/gif") return file;
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) return file;
+  const skala = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+  if (skala === 1 && file.size <= 4_000_000) {
+    bitmap.close();
+    return file;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * skala);
+  canvas.height = Math.round(bitmap.height * skala);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    bitmap.close();
+    return file;
+  }
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((r) =>
+    canvas.toBlob(r, "image/jpeg", 0.85),
+  );
+  if (!blob) return file;
+  return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", {
+    type: "image/jpeg",
+  });
+}
+
 export default function KanbanPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -169,11 +207,18 @@ export default function KanbanPage() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
+  const kameraRef = useRef<HTMLInputElement>(null);
+  const galeriRef = useRef<HTMLInputElement>(null);
+  const dokumenRef = useRef<HTMLInputElement>(null);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [dokBusy, setDokBusy] = useState(false);
   const [form, setForm] = useState<FormState>({
     judul: "",
     sie: DEFAULT_KANBAN_SIE[0],
     catatan: "",
     foto: "",
+    dokumen: "",
+    dokumenNama: "",
     pic: "",
     deadline: "",
     status: "todo",
@@ -241,6 +286,8 @@ export default function KanbanPage() {
             sie: (data.sie as string) ?? "",
             catatan: (data.catatan as string) ?? "",
             foto: (data.foto as string) ?? "",
+            dokumen: (data.dokumen as string) ?? "",
+            dokumenNama: (data.dokumenNama as string) ?? "",
             pic: (data.pic as string) ?? "",
             deadline: (data.deadline as string) ?? "",
             status: st === "done" ? "done" : "todo",
@@ -667,6 +714,8 @@ export default function KanbanPage() {
       sie: awal,
       catatan: "",
       foto: "",
+      dokumen: "",
+      dokumenNama: "",
       pic: "",
       deadline: "",
       status: defaultStatus,
@@ -686,6 +735,8 @@ export default function KanbanPage() {
       sie: task.sie || sieList[0] || DEFAULT_KANBAN_SIE[0],
       catatan: task.catatan,
       foto: task.foto,
+      dokumen: task.dokumen,
+      dokumenNama: task.dokumenNama,
       pic: task.pic,
       deadline: task.deadline,
       status: task.status,
@@ -707,14 +758,19 @@ export default function KanbanPage() {
     const sie = form.sie.trim();
     const catatan = form.catatan.trim();
     const foto = form.foto.trim();
+    const dokumen = form.dokumen.trim();
+    const dokumenNama = form.dokumenNama.trim();
     const pic = form.pic.trim();
     const deadline = form.deadline.trim();
 
     if (!judul) return setFormErr("Judul tugas wajib diisi.");
     if (judul.length > 140) return setFormErr("Judul maksimal 140 karakter.");
     if (sie.length > 60) return setFormErr("Nama sie maksimal 60 karakter.");
-    if (catatan.length > 500) return setFormErr("Catatan maksimal 500 karakter.");
+    if (catatan.length > 2000) return setFormErr("Catatan maksimal 2000 karakter.");
     if (foto.length > 500) return setFormErr("URL foto maksimal 500 karakter.");
+    if (dokumen.length > 500) return setFormErr("URL dokumen maksimal 500 karakter.");
+    if (dokumenNama.length > 120)
+      return setFormErr("Nama dokumen maksimal 120 karakter.");
     if (pic.length > 80) return setFormErr("Nama PIC maksimal 80 karakter.");
     if (!member) return setFormErr("Masuk sebagai anggota dulu untuk menyimpan tugas.");
     if (!canEditSie(sie))
@@ -731,6 +787,8 @@ export default function KanbanPage() {
         sie,
         catatan,
         foto,
+        dokumen,
+        dokumenNama,
         pic,
         deadline,
         status: form.status,
@@ -785,6 +843,58 @@ export default function KanbanPage() {
       if (editId === task.id) closeForm();
     } catch {
       setErr("Gagal menghapus tugas.");
+    }
+  }
+
+  async function unggahBerkas(file: File): Promise<string> {
+    const u = auth?.currentUser;
+    if (!u) throw new Error("Sesi habis. Muat ulang halaman lalu masuk lagi.");
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("folder", "kanban");
+    const r = await fetch("/api/upload-foto-pengurus", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${await u.getIdToken()}` },
+      body: fd,
+    });
+    const j = (await r.json().catch(() => ({}))) as { url?: string; error?: string };
+    if (!r.ok || !j.url) throw new Error(j.error ?? "Gagal mengunggah berkas.");
+    return j.url;
+  }
+
+  async function pilihFoto(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadBusy(true);
+    setFormErr("");
+    try {
+      const url = await unggahBerkas(await kompresGambar(file));
+      setForm((p) => ({ ...p, foto: url }));
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : "Gagal mengunggah foto.");
+    } finally {
+      setUploadBusy(false);
+    }
+  }
+
+  async function pilihDokumen(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 4_000_000) {
+      setFormErr("Dokumen maksimal 4 MB.");
+      return;
+    }
+    setDokBusy(true);
+    setFormErr("");
+    try {
+      const url = await unggahBerkas(file);
+      setForm((p) => ({ ...p, dokumen: url, dokumenNama: file.name.slice(0, 120) }));
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : "Gagal mengunggah dokumen.");
+    } finally {
+      setDokBusy(false);
     }
   }
 
@@ -1366,6 +1476,17 @@ export default function KanbanPage() {
                             />
                           )}
 
+                          {task.dokumen && (
+                            <a
+                              className="kb-card-doc"
+                              href={task.dokumen}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              📄 {task.dokumenNama || "Dokumen"}
+                            </a>
+                          )}
+
                           {(task.pic || task.deadline) && (
                             <div className="kb-card-meta">
                               {task.pic && (
@@ -1618,27 +1739,124 @@ export default function KanbanPage() {
               <textarea
                 className="adm-in"
                 rows={3}
-                maxLength={500}
+                maxLength={2000}
                 placeholder="Detail kebutuhan, checklist singkat, atau link dokumen…"
                 value={form.catatan}
                 onChange={(e) => setForm((p) => ({ ...p, catatan: e.target.value }))}
               />
             </label>
 
-            <label>
-              Foto (opsional)
+            <div className="adm-col" style={{ gap: 8 }}>
+              <span className="kb-upload-label">Foto (opsional)</span>
+              <div className="kb-upload-row">
+                <button
+                  type="button"
+                  className="adm-btn small ghost"
+                  disabled={uploadBusy}
+                  onClick={() => kameraRef.current?.click()}
+                >
+                  Kamera
+                </button>
+                <button
+                  type="button"
+                  className="adm-btn small ghost"
+                  disabled={uploadBusy}
+                  onClick={() => galeriRef.current?.click()}
+                >
+                  Galeri
+                </button>
+                {form.foto && !uploadBusy && (
+                  <button
+                    type="button"
+                    className="adm-btn small ghost"
+                    onClick={() => setForm((p) => ({ ...p, foto: "" }))}
+                  >
+                    Hapus foto
+                  </button>
+                )}
+              </div>
               <input
-                className="adm-in"
-                placeholder="https://… (link foto)"
-                value={form.foto}
-                onChange={(e) => setForm((p) => ({ ...p, foto: e.target.value }))}
+                ref={kameraRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={pilihFoto}
               />
-            </label>
+              <input
+                ref={galeriRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={pilihFoto}
+              />
+              {uploadBusy && <span className="adm-note">Mengunggah foto…</span>}
+              {form.foto && !uploadBusy && (
+                <Image
+                  src={imageUrlTampil(form.foto)}
+                  alt="Pratinjau foto tugas"
+                  width={600}
+                  height={400}
+                  unoptimized
+                  className="adm-prev"
+                />
+              )}
+            </div>
+
+            <div className="adm-col" style={{ gap: 8 }}>
+              <span className="kb-upload-label">Dokumen (opsional)</span>
+              <div className="kb-upload-row">
+                <button
+                  type="button"
+                  className="adm-btn small ghost"
+                  disabled={dokBusy}
+                  onClick={() => dokumenRef.current?.click()}
+                >
+                  Upload dokumen
+                </button>
+                {form.dokumen && !dokBusy && (
+                  <>
+                    <a
+                      className="kb-doc-link"
+                      href={form.dokumen}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {form.dokumenNama || "Dokumen"}
+                    </a>
+                    <button
+                      type="button"
+                      className="adm-btn small ghost"
+                      onClick={() =>
+                        setForm((p) => ({ ...p, dokumen: "", dokumenNama: "" }))
+                      }
+                    >
+                      Hapus
+                    </button>
+                  </>
+                )}
+              </div>
+              <input
+                ref={dokumenRef}
+                type="file"
+                hidden
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv"
+                onChange={pilihDokumen}
+              />
+              {dokBusy && <span className="adm-note">Mengunggah dokumen…</span>}
+              <span className="adm-note">
+                PDF, Word, Excel, PowerPoint, atau teks. Maksimal 4 MB.
+              </span>
+            </div>
 
             {formErr && <p className="adm-err">{formErr}</p>}
 
             <div className="adm-row kb-modal-footer">
-              <button type="submit" className="adm-btn" disabled={busy}>
+              <button
+                type="submit"
+                className="adm-btn"
+                disabled={busy || uploadBusy || dokBusy}
+              >
                 {busy ? "Menyimpan…" : editId ? "Simpan Perubahan" : "Tambah ke Board"}
               </button>
               <button

@@ -12560,6 +12560,35 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
   color: var(--color-grey-3);
 }
 
+.kb-upload-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-grey-1);
+}
+
+.kb-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.kb-doc-link {
+  align-self: center;
+  font-size: 13px;
+  color: var(--color-blue-3);
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
+.kb-card-doc {
+  display: block;
+  font-size: 13px;
+  color: var(--color-blue-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .kb-card-meta {
   display: flex;
   flex-wrap: wrap;

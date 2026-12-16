@@ -161,10 +161,16 @@ service cloud.firestore {
                                      && request.resource.data.sie.size() <= 60))
                              && (!("catatan" in request.resource.data)
                                  || (request.resource.data.catatan is string
-                                     && request.resource.data.catatan.size() <= 500))
+                                     && request.resource.data.catatan.size() <= 2000))
                              && (!("foto" in request.resource.data)
                                  || (request.resource.data.foto is string
                                      && request.resource.data.foto.size() <= 500))
+                             && (!("dokumen" in request.resource.data)
+                                 || (request.resource.data.dokumen is string
+                                     && request.resource.data.dokumen.size() <= 500))
+                             && (!("dokumenNama" in request.resource.data)
+                                 || (request.resource.data.dokumenNama is string
+                                     && request.resource.data.dokumenNama.size() <= 120))
                              && (!("pic" in request.resource.data)
                                  || (request.resource.data.pic is string
                                      && request.resource.data.pic.size() <= 80))
