@@ -128,7 +128,6 @@ export default function KanbanPage() {
   const [cari, setCari] = useState("");
   const [filterSie, setFilterSie] = useState("");
   const [filterMendesak, setFilterMendesak] = useState(false);
-  const [mobileCol, setMobileCol] = useState<"all" | KanbanStatus>("all");
 
   const [sekarang, setSekarang] = useState(() => new Date());
   const [notifPanelOpen, setNotifPanelOpen] = useState(false);
@@ -754,7 +753,7 @@ export default function KanbanPage() {
             <button
               type="button"
               className="adm-btn small kb-primary-add"
-              onClick={() => openNewForm(mobileCol === "all" ? "todo" : mobileCol)}
+              onClick={() => openNewForm("todo")}
             >
               + Tambah tugas
             </button>
@@ -969,31 +968,6 @@ export default function KanbanPage() {
         )}
       </div>
 
-      {/* Tab kolom khusus mobile supaya tidak perlu scroll panjang */}
-      <div className="kb-mobile-tabs" role="tablist" aria-label="Pilih kolom di layar kecil">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mobileCol === "all"}
-          className={`kb-mobile-tab ${mobileCol === "all" ? "is-active" : ""}`}
-          onClick={() => setMobileCol("all")}
-        >
-          Semua ({filteredTasks.length})
-        </button>
-        {KANBAN_COLUMNS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            role="tab"
-            aria-selected={mobileCol === c.id}
-            className={`kb-mobile-tab ${mobileCol === c.id ? "is-active" : ""}`}
-            onClick={() => setMobileCol(c.id)}
-          >
-            {c.label} ({grouped[c.id].length})
-          </button>
-        ))}
-      </div>
-
       {err && <p className="adm-err">{err}</p>}
 
       {!loaded ? (
@@ -1118,14 +1092,11 @@ export default function KanbanPage() {
             const nextCol =
               colIdx < KANBAN_COLUMNS.length - 1 ? KANBAN_COLUMNS[colIdx + 1] : null;
             const isOver = dragOverCol === col.id;
-            const hiddenOnMobile = mobileCol !== "all" && mobileCol !== col.id;
 
             return (
               <section
                 key={col.id}
-                className={`kb-col ${col.badgeClass} ${isOver ? "is-drag-over" : ""} ${
-                  hiddenOnMobile ? "is-mobile-hidden" : ""
-                }`}
+                className={`kb-col ${col.badgeClass} ${isOver ? "is-drag-over" : ""}`}
                 aria-label={`Kolom ${col.label}`}
                 onDragOver={(e) => {
                   e.preventDefault();
