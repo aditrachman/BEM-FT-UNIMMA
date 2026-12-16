@@ -16,6 +16,7 @@ import { db } from "@/lib/firebase";
 import {
   DEFAULT_KANBAN_SIE,
   ekstrakNamaAnggotaAktif,
+  normalisasiSieKoor,
   normalisasiSieMembers,
   statusDeadlineTask,
   syncPicAnggotaFromDb,
@@ -48,6 +49,7 @@ export function KanbanPanel() {
   const [judul, setJudul] = useState("");
   const [sieText, setSieText] = useState(DEFAULT_SIE_TEXT);
   const [sieMembers, setSieMembers] = useState<Record<string, string[]>>({});
+  const [sieKoor, setSieKoor] = useState<Record<string, string>>({});
   const [aktif, setAktif] = useState(true);
 
   const [busy, setBusy] = useState(false);
@@ -61,6 +63,7 @@ export function KanbanPanel() {
     setJudul(b.judul);
     setSieText(b.sieList.join("\n"));
     setSieMembers(b.sieMembers);
+    setSieKoor(b.sieKoor);
     setAktif(b.aktif);
     setErr("");
     setInfo("");
@@ -83,6 +86,7 @@ export function KanbanPanel() {
               judul: (data.judul as string) ?? "(tanpa judul)",
               sieList,
               sieMembers: normalisasiSieMembers(data.sieMembers, sieList),
+              sieKoor: normalisasiSieKoor(data.sieKoor, sieList),
               aktif: data.aktif !== false,
               createdAt: (data.createdAt as Timestamp | undefined) ?? null,
             };
@@ -154,6 +158,19 @@ export function KanbanPanel() {
     });
   }
 
+  function setKoorForSie(sie: string, nama: string) {
+    const clean = nama.trim();
+    setSieKoor((prev) => {
+      if (!clean) {
+        const copy = { ...prev };
+        delete copy[sie];
+        return copy;
+      }
+      return { ...prev, [sie]: clean };
+    });
+    if (clean) addSieMember(sie, clean);
+  }
+
   function removeSieMember(sie: string, nama: string) {
     setSieMembers((prev) => {
       const next = (prev[sie] ?? []).filter((m) => m !== nama);
@@ -164,6 +181,12 @@ export function KanbanPanel() {
       }
       return { ...prev, [sie]: next };
     });
+    setSieKoor((prev) => {
+      if (prev[sie]?.toLowerCase() !== nama.toLowerCase()) return prev;
+      const copy = { ...prev };
+      delete copy[sie];
+      return copy;
+    });
   }
 
   function resetForm() {
@@ -171,6 +194,7 @@ export function KanbanPanel() {
     setJudul("");
     setSieText(DEFAULT_SIE_TEXT);
     setSieMembers({});
+    setSieKoor({});
     setAktif(true);
     setErr("");
   }
@@ -184,6 +208,7 @@ export function KanbanPanel() {
     const j = judul.trim();
     const sieList = parseSieText(sieText);
     const cleanMembers = normalisasiSieMembers(sieMembers, sieList);
+    const cleanKoor = normalisasiSieKoor(sieKoor, sieList);
     if (!j) return setErr("Judul kegiatan / Kanban wajib diisi.");
     if (j.length > 120) return setErr("Judul maksimal 120 karakter.");
     if (!sieList.length) return setErr("Minimal harus ada 1 sie / divisi.");
@@ -195,6 +220,7 @@ export function KanbanPanel() {
           judul: j,
           sieList,
           sieMembers: cleanMembers,
+          sieKoor: cleanKoor,
           aktif,
         });
         setInfo("Papan Kanban diperbarui ✓");
@@ -203,6 +229,7 @@ export function KanbanPanel() {
           judul: j,
           sieList,
           sieMembers: cleanMembers,
+          sieKoor: cleanKoor,
           aktif,
           createdAt: serverTimestamp(),
         });
@@ -299,12 +326,13 @@ export function KanbanPanel() {
           {parsedSieList.length > 0 && (
             <div className="kb-admin-sie-members">
               <div className="kb-admin-sie-head">
-                <strong>Anggota per Sie (opsional)</strong>
-                <small>Tentukan siapa saja anggota tiap sie agar tampil di papan /kanban.</small>
+                <strong>Anggota &amp; Koor per Sie (opsional)</strong>
+                <small>Tentukan koordinator dan anggota tiap sie agar tampil di papan /kanban.</small>
               </div>
               <div className="kb-admin-sie-grid">
                 {parsedSieList.map((sie) => {
                   const members = sieMembers[sie] ?? [];
+                  const koor = sieKoor[sie] ?? "";
                   const available = anggotaNames.filter(
                     (n) => !members.some((m) => m.toLowerCase() === n.toLowerCase()),
                   );
@@ -314,6 +342,46 @@ export function KanbanPanel() {
                         <strong>{sie}</strong>
                         <span>{members.length} anggota</span>
                       </div>
+                      <label className="kb-admin-koor-field">
+                        <span>Koor Sie</span>
+                        <select
+                          className="adm-in"
+                          aria-label={`Pilih koor untuk ${sie}`}
+                          value={koor}
+                          onChange={(e) => setKoorForSie(sie, e.target.value)}
+                        >
+                          <option value="">(Belum ada koor)</option>
+                          {koor && !anggotaNames.includes(koor) && (
+                            <option value={koor}>{koor}</option>
+                          )}
+                          {members.length > 0 ? (
+                            <>
+                              <optgroup label={`Anggota ${sie}`}>
+                                {members.map((nama) => (
+                                  <option key={`koor-sie-${nama}`} value={nama}>
+                                    {nama}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {available.length > 0 && (
+                                <optgroup label="Anggota lainnya">
+                                  {available.map((nama) => (
+                                    <option key={`koor-other-${nama}`} value={nama}>
+                                      {nama}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </>
+                          ) : (
+                            anggotaNames.map((nama) => (
+                              <option key={`koor-${nama}`} value={nama}>
+                                {nama}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                      </label>
                       <select
                         className="adm-in"
                         aria-label={`Tambah anggota untuk ${sie}`}
@@ -335,19 +403,26 @@ export function KanbanPanel() {
                       </select>
                       {members.length > 0 ? (
                         <div className="kb-admin-member-pills">
-                          {members.map((nama) => (
-                            <span key={nama} className="kb-admin-member-pill">
-                              <span>{nama}</span>
-                              <button
-                                type="button"
-                                className="kb-admin-member-x"
-                                aria-label={`Hapus ${nama} dari ${sie}`}
-                                onClick={() => removeSieMember(sie, nama)}
+                          {members.map((nama) => {
+                            const isKoor = koor.toLowerCase() === nama.toLowerCase();
+                            return (
+                              <span
+                                key={nama}
+                                className={`kb-admin-member-pill ${isKoor ? "is-koor" : ""}`}
                               >
-                                ×
-                              </button>
-                            </span>
-                          ))}
+                                {isKoor && <span className="kb-koor-badge">Koor</span>}
+                                <span>{nama}</span>
+                                <button
+                                  type="button"
+                                  className="kb-admin-member-x"
+                                  aria-label={`Hapus ${nama} dari ${sie}`}
+                                  onClick={() => removeSieMember(sie, nama)}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            );
+                          })}
                         </div>
                       ) : (
                         <small className="kb-admin-sie-empty">Belum ada anggota dipilih.</small>

@@ -19,6 +19,7 @@ import {
   KANBAN_COLUMNS,
   gabungNamaPic,
   localDateIso,
+  normalisasiSieKoor,
   normalisasiSieMembers,
   sieColor,
   statusDeadlineTask,
@@ -33,6 +34,7 @@ const FALLBACK_BOARD: KanbanBoard = {
   judul: "Papan Tugas Kepanitiaan",
   sieList: [...DEFAULT_KANBAN_SIE],
   sieMembers: {},
+  sieKoor: {},
   aktif: true,
   createdAt: null,
 };
@@ -193,6 +195,7 @@ export default function KanbanPage() {
               judul: (data.judul as string) ?? "(tanpa judul)",
               sieList: boardSieList,
               sieMembers: normalisasiSieMembers(data.sieMembers, boardSieList),
+              sieKoor: normalisasiSieKoor(data.sieKoor, boardSieList),
               aktif: data.aktif !== false,
               createdAt: (data.createdAt as Timestamp | undefined) ?? null,
             };
@@ -490,26 +493,40 @@ export default function KanbanPage() {
 
   const displayedSieMembersCount = useMemo(
     () =>
-      displayedSieList.reduce(
-        (acc, sie) => acc + (activeBoard.sieMembers[sie]?.length ?? 0),
-        0,
-      ),
-    [displayedSieList, activeBoard.sieMembers],
+      displayedSieList.reduce((acc, sie) => {
+        const koor = activeBoard.sieKoor[sie] ?? "";
+        const members = activeBoard.sieMembers[sie] ?? [];
+        const hasKoorInMembers =
+          !!koor && members.some((m) => m.toLowerCase() === koor.toLowerCase());
+        return acc + members.length + (koor && !hasKoorInMembers ? 1 : 0);
+      }, 0),
+    [displayedSieList, activeBoard.sieMembers, activeBoard.sieKoor],
   );
 
   const totalSieMembersCount = useMemo(
     () =>
-      sieList.reduce(
-        (acc, sie) => acc + (activeBoard.sieMembers[sie]?.length ?? 0),
-        0,
-      ),
-    [sieList, activeBoard.sieMembers],
+      sieList.reduce((acc, sie) => {
+        const koor = activeBoard.sieKoor[sie] ?? "";
+        const members = activeBoard.sieMembers[sie] ?? [];
+        const hasKoorInMembers =
+          !!koor && members.some((m) => m.toLowerCase() === koor.toLowerCase());
+        return acc + members.length + (koor && !hasKoorInMembers ? 1 : 0);
+      }, 0),
+    [sieList, activeBoard.sieMembers, activeBoard.sieKoor],
+  );
+
+  const selectedSieKoor = useMemo(
+    () => (form.sie ? activeBoard.sieKoor[form.sie] ?? "" : ""),
+    [form.sie, activeBoard.sieKoor],
   );
 
   const selectedSieMembers = useMemo(() => {
     if (!form.sie) return [];
-    return activeBoard.sieMembers[form.sie] ?? [];
-  }, [form.sie, activeBoard.sieMembers]);
+    const list = activeBoard.sieMembers[form.sie] ?? [];
+    if (!selectedSieKoor) return list;
+    const rest = list.filter((m) => m.toLowerCase() !== selectedSieKoor.toLowerCase());
+    return [selectedSieKoor, ...rest];
+  }, [form.sie, activeBoard.sieMembers, selectedSieKoor]);
 
   const remainingAnggotaNames = useMemo(() => {
     if (!selectedSieMembers.length) return anggotaNames;
@@ -987,24 +1004,12 @@ export default function KanbanPage() {
         <div className="kb-workspace">
           <aside className="kb-members-panel" aria-label="Anggota tiap sie">
             <div className="kb-members-head">
-              <div>
-                <h2>{filterSie ? `Anggota ${filterSie}` : "Anggota Tiap Sie"}</h2>
-                <p>
-                  {filterSie
-                    ? "Klik sie untuk kembali tampilkan semua"
-                    : "Klik anggota atau sie untuk filter tugas"}
-                </p>
-              </div>
-              <Link
-                className="abs-link"
-                href={
-                  activeBoard.id === "_default"
-                    ? "/admin?tab=kanban"
-                    : `/admin?tab=kanban&board=${encodeURIComponent(activeBoard.id)}`
-                }
-              >
-                Atur di Admin
-              </Link>
+              <h2>{filterSie ? `Anggota ${filterSie}` : "Anggota Tiap Sie"}</h2>
+              <p>
+                {filterSie
+                  ? "Klik sie untuk kembali tampilkan semua"
+                  : "Klik anggota atau sie untuk filter tugas"}
+              </p>
             </div>
 
             <button
@@ -1023,7 +1028,12 @@ export default function KanbanPage() {
 
             <div className={`kb-members-body ${membersOpenMobile ? "is-open" : ""}`}>
               {displayedSieList.map((sie) => {
-                const members = activeBoard.sieMembers[sie] ?? [];
+                const koor = activeBoard.sieKoor[sie] ?? "";
+                const rawMembers = activeBoard.sieMembers[sie] ?? [];
+                const otherMembers = koor
+                  ? rawMembers.filter((m) => m.toLowerCase() !== koor.toLowerCase())
+                  : rawMembers;
+                const memberTotal = otherMembers.length + (koor ? 1 : 0);
                 const badgeStyle = sieColor(sie, sieList);
                 const isSelected = filterSie === sie;
                 return (
@@ -1046,12 +1056,27 @@ export default function KanbanPage() {
                       >
                         {sie}
                       </span>
-                      <span className="kb-sie-member-count">{members.length}</span>
+                      <span className="kb-sie-member-count">{memberTotal}</span>
                     </button>
 
-                    {members.length > 0 ? (
+                    {memberTotal > 0 ? (
                       <div className="kb-member-chips">
-                        {members.map((nama) => {
+                        {koor && (() => {
+                          const activeKoor =
+                            cari.trim().toLowerCase() === koor.toLowerCase();
+                          return (
+                            <button
+                              key={`koor-${koor}`}
+                              type="button"
+                              className={`kb-member-chip is-koor ${activeKoor ? "is-active" : ""}`}
+                              onClick={() => setCari(activeKoor ? "" : koor)}
+                            >
+                              <span className="kb-koor-badge">Koor</span>
+                              <span>{koor}</span>
+                            </button>
+                          );
+                        })()}
+                        {otherMembers.map((nama) => {
                           const activeMember =
                             cari.trim().toLowerCase() === nama.toLowerCase();
                           return (
@@ -1072,6 +1097,17 @@ export default function KanbanPage() {
                   </div>
                 );
               })}
+
+              <Link
+                className="kb-members-admin-btn"
+                href={
+                  activeBoard.id === "_default"
+                    ? "/admin?tab=kanban"
+                    : `/admin?tab=kanban&board=${encodeURIComponent(activeBoard.id)}`
+                }
+              >
+                Atur anggota &amp; koor di Admin →
+              </Link>
             </div>
           </aside>
 
@@ -1348,11 +1384,16 @@ export default function KanbanPage() {
                   {selectedSieMembers.length > 0 ? (
                     <>
                       <optgroup label={`Anggota ${form.sie}`}>
-                        {selectedSieMembers.map((nama) => (
-                          <option key={`sie-${nama}`} value={nama}>
-                            {nama}
-                          </option>
-                        ))}
+                        {selectedSieMembers.map((nama) => {
+                          const isKoor =
+                            !!selectedSieKoor &&
+                            nama.toLowerCase() === selectedSieKoor.toLowerCase();
+                          return (
+                            <option key={`sie-${nama}`} value={nama}>
+                              {isKoor ? `${nama} (Koor)` : nama}
+                            </option>
+                          );
+                        })}
                       </optgroup>
                       {remainingAnggotaNames.length > 0 && (
                         <optgroup label="Anggota lainnya">

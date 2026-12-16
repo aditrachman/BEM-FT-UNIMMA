@@ -28,6 +28,7 @@ export type KanbanBoard = {
   judul: string;
   sieList: string[];
   sieMembers: Record<string, string[]>;
+  sieKoor: Record<string, string>;
   aktif: boolean;
   createdAt: Timestamp | null;
 };
@@ -257,6 +258,24 @@ export function normalisasiSieMembers(
       v.filter((x): x is string => typeof x === "string"),
     );
     if (clean.length) out[sie] = clean;
+  }
+  return out;
+}
+
+/** Normalisasi peta koordinator per sie dari Firestore atau state form */
+export function normalisasiSieKoor(
+  raw: unknown,
+  allowedSie?: string[],
+): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const allowed = allowedSie ? new Set(allowedSie) : null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const sie = k.trim();
+    if (!sie) continue;
+    if (allowed && !allowed.has(sie)) continue;
+    const nama = typeof v === "string" ? v.trim() : "";
+    if (nama) out[sie] = nama;
   }
   return out;
 }

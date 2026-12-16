@@ -12223,9 +12223,8 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
 
 .kb-members-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 3px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--color-light);
 }
@@ -12238,9 +12237,33 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
 }
 
 .kb-members-head p {
-  margin: 3px 0 0;
+  margin: 0;
   font-size: 12px;
   color: var(--color-grey-3);
+}
+
+.kb-members-admin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-light);
+  background: var(--color-grey-5);
+  color: var(--color-blue-1);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.kb-members-admin-btn:hover {
+  border-color: var(--color-blue-3);
+  color: var(--color-blue-3);
+  background: #f5f7ff;
 }
 
 .kb-members-toggle {
@@ -12310,6 +12333,9 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
 }
 
 .kb-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 600;
   padding: 4px 10px;
@@ -12326,9 +12352,34 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
   border-color: var(--color-blue-3);
 }
 
+.kb-member-chip.is-koor {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
 .kb-member-chip.is-active {
   background: var(--color-blue-1);
   border-color: var(--color-blue-1);
+  color: var(--color-white);
+}
+
+.kb-koor-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+}
+
+.kb-member-chip.is-active .kb-koor-badge {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.35);
   color: var(--color-white);
 }
 
@@ -12848,6 +12899,18 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
   color: var(--color-grey-3);
 }
 
+.kb-admin-koor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kb-admin-koor-field > span {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-grey-3);
+}
+
 .kb-admin-member-pills {
   display: flex;
   flex-wrap: wrap;
@@ -12865,6 +12928,11 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
   background: #eef2ff;
   border: 1px solid #c7d2fe;
   color: var(--color-blue-1);
+}
+
+.kb-admin-member-pill.is-koor {
+  background: #fffbeb;
+  border-color: #fcd34d;
 }
 
 .kb-admin-member-x {
@@ -12913,6 +12981,10 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 10px;
+  }
+
+  .kb-members-admin-btn {
+    grid-column: 1 / -1;
   }
 }
 
@@ -13076,7 +13148,8 @@ body.nav-hide .header-module-scss-module__N7vucW__wrapper {
     text-align: center;
   }
 
-  .kb-members-toggle {
+  .kb-members-toggle,
+  .kb-members-admin-btn {
     min-height: 44px;
   }
 
