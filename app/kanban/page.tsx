@@ -155,6 +155,37 @@ async function kompresGambar(file: File): Promise<File> {
   });
 }
 
+function namaBerkasDariUrl(url: string, fallback: string): string {
+  try {
+    const nama = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+    return nama || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function unduhBerkas(url: string, nama: string) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error("Gagal mengunduh berkas.");
+    const blob = await r.blob();
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = nama;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+  } catch {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
+function urlPreviewDokumen(url: string): string {
+  return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(url)}`;
+}
+
 export default function KanbanPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -212,6 +243,15 @@ export default function KanbanPage() {
   const dokumenRef = useRef<HTMLInputElement>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [dokBusy, setDokBusy] = useState(false);
+  const lightboxBodyRef = useRef<HTMLDivElement>(null);
+  const [fotoLihat, setFotoLihat] = useState<{
+    url: string;
+    downloadUrl: string;
+    judul: string;
+  } | null>(null);
+  const [fotoZoom, setFotoZoom] = useState(1);
+  const [fotoBase, setFotoBase] = useState<{ w: number; h: number } | null>(null);
+  const [dokLihat, setDokLihat] = useState<{ url: string; nama: string } | null>(null);
   const [form, setForm] = useState<FormState>({
     judul: "",
     sie: DEFAULT_KANBAN_SIE[0],
@@ -359,13 +399,25 @@ export default function KanbanPage() {
   }, [metaPicNames, boardPicNames, pengurusNames]);
 
   useEffect(() => {
-    if (!formOpen) return;
+    if (!formOpen || fotoLihat || dokLihat) return;
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") setFormOpen(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [formOpen]);
+  }, [formOpen, fotoLihat, dokLihat]);
+
+  useEffect(() => {
+    if (!fotoLihat && !dokLihat) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setFotoLihat(null);
+        setDokLihat(null);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fotoLihat, dokLihat]);
 
   // perbarui tanggal saat pergantian hari & ketika tab aktif kembali
   useEffect(() => {
@@ -898,6 +950,20 @@ export default function KanbanPage() {
     }
   }
 
+  function bukaFoto(url: string, judul: string) {
+    setFotoBase(null);
+    setFotoZoom(1);
+    setFotoLihat({
+      url: imageUrlTampil(url),
+      downloadUrl: url,
+      judul: judul.trim() || "Foto tugas",
+    });
+  }
+
+  function bukaDokumen(url: string, nama: string) {
+    setDokLihat({ url, nama: nama.trim() || "Dokumen" });
+  }
+
   const showNotifBox =
     loaded && (notifPanelOpen || (urgentTasks.length > 0 && !notifDismissed));
 
@@ -960,7 +1026,7 @@ export default function KanbanPage() {
     <div className="kb-page">
       <header className="abs-hero abs-hero--compact kb-header">
         <div className="abs-hero-row kb-top-bar">
-          <div className="kb-nav-links">
+          <nav className="kb-nav-links" aria-label="Navigasi Kanban">
             <Link className="abs-link" href="/">
               ← Web utama
             </Link>
@@ -969,19 +1035,17 @@ export default function KanbanPage() {
             </Link>
             {member.admin && (
               <Link className="abs-link" href="/admin?tab=kanban">
-                Kelola Judul (Admin)
+                Kelola Judul<span className="kb-admin-tag"> (Admin)</span>
               </Link>
             )}
-            <button className="abs-link" type="button" onClick={() => signOut(auth!)}>
-              Keluar ({member.nama})
-            </button>
-          </div>
+          </nav>
           <div className="kb-top-actions">
             <button
               type="button"
               className={`kb-bell-btn ${urgentTasks.length > 0 ? "has-alert" : ""} ${
                 showNotifBox ? "is-open" : ""
               }`}
+              aria-label={`Pengingat deadline${urgentTasks.length > 0 ? ` (${urgentTasks.length})` : ""}`}
               aria-expanded={showNotifBox}
               onClick={() => {
                 setNotifInfo("");
@@ -1022,6 +1086,15 @@ export default function KanbanPage() {
                 + Tambah tugas
               </button>
             )}
+            <button
+              type="button"
+              className="kb-logout-btn"
+              aria-label={`Keluar (${member.nama})`}
+              onClick={() => signOut(auth!)}
+            >
+              Keluar
+              <span className="kb-logout-name">({member.nama})</span>
+            </button>
           </div>
         </div>
 
@@ -1031,11 +1104,22 @@ export default function KanbanPage() {
             <img src="/logo.png" alt="Logo BEM FT" />
             <div>
               <h1>{activeBoard.judul}</h1>
-              <p>Papan tugas per sie · {mySies.length ? `Bisa edit: ${mySies.join(", ")}` : "Hanya bisa membaca"}</p>
+              <p title={mySies.length ? `Bisa edit: ${mySies.join(", ")}` : undefined}>
+                Papan tugas per sie ·{" "}
+                {mySies.length === 0
+                  ? "Hanya bisa membaca"
+                  : mySies.length === sieList.length
+                    ? "Bisa edit semua sie"
+                    : `Bisa edit: ${mySies.join(", ")}`}
+              </p>
             </div>
           </div>
 
-          <div className="kb-board-meta">
+          <div
+            className={`kb-board-meta ${
+              visibleBoards.length > 1 ? "" : "is-summary-only"
+            }`}
+          >
             {visibleBoards.length > 1 && (
               <select
                 className="adm-in kb-board-select"
@@ -1213,7 +1297,7 @@ export default function KanbanPage() {
         <input
           type="search"
           className="adm-in kb-search"
-          placeholder="Cari judul tugas, sie, PIC, atau catatan…"
+          placeholder="Cari tugas, sie, PIC, atau catatan…"
           value={cari}
           onChange={(e) => setCari(e.target.value)}
           aria-label="Cari tugas kanban"
@@ -1464,27 +1548,42 @@ export default function KanbanPage() {
                           )}
 
                           {task.foto && (
-                            <Image
-                              src={imageUrlTampil(task.foto)}
-                              alt={`Foto ${task.judul}`}
-                              width={600}
-                              height={400}
-                              unoptimized
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              className="kb-card-photo"
-                            />
+                            <button
+                              type="button"
+                              className="kb-photo-btn"
+                              onClick={() => bukaFoto(task.foto, task.judul)}
+                              aria-label={`Perbesar foto ${task.judul}`}
+                              title="Klik untuk memperbesar foto"
+                            >
+                              <Image
+                                src={imageUrlTampil(task.foto)}
+                                alt={`Foto ${task.judul}`}
+                                width={600}
+                                height={400}
+                                unoptimized
+                                loading="lazy"
+                                referrerPolicy="no-referrer"
+                                className="kb-card-photo"
+                              />
+                            </button>
                           )}
 
                           {task.dokumen && (
-                            <a
+                            <button
+                              type="button"
                               className="kb-card-doc"
-                              href={task.dokumen}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                              onClick={() =>
+                                bukaDokumen(task.dokumen, task.dokumenNama || "Dokumen")
+                              }
+                              title="Lihat dokumen"
                             >
-                              📄 {task.dokumenNama || "Dokumen"}
-                            </a>
+                              <span className="kb-card-doc-ico" aria-hidden="true">
+                                📄
+                              </span>
+                              <span className="kb-card-doc-nama">
+                                {task.dokumenNama || "Dokumen"}
+                              </span>
+                            </button>
                           )}
 
                           {(task.pic || task.deadline) && (
@@ -1792,14 +1891,21 @@ export default function KanbanPage() {
               />
               {uploadBusy && <span className="adm-note">Mengunggah foto…</span>}
               {form.foto && !uploadBusy && (
-                <Image
-                  src={imageUrlTampil(form.foto)}
-                  alt="Pratinjau foto tugas"
-                  width={600}
-                  height={400}
-                  unoptimized
-                  className="adm-prev"
-                />
+                <button
+                  type="button"
+                  className="kb-photo-btn"
+                  onClick={() => bukaFoto(form.foto, form.judul || "Foto tugas")}
+                  aria-label="Perbesar pratinjau foto"
+                >
+                  <Image
+                    src={imageUrlTampil(form.foto)}
+                    alt="Pratinjau foto tugas"
+                    width={600}
+                    height={400}
+                    unoptimized
+                    className="adm-prev"
+                  />
+                </button>
               )}
             </div>
 
@@ -1816,14 +1922,15 @@ export default function KanbanPage() {
                 </button>
                 {form.dokumen && !dokBusy && (
                   <>
-                    <a
+                    <button
+                      type="button"
                       className="kb-doc-link"
-                      href={form.dokumen}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      onClick={() =>
+                        bukaDokumen(form.dokumen, form.dokumenNama || "Dokumen")
+                      }
                     >
                       {form.dokumenNama || "Dokumen"}
-                    </a>
+                    </button>
                     <button
                       type="button"
                       className="adm-btn small ghost"
@@ -1869,6 +1976,174 @@ export default function KanbanPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {dokLihat && (
+        <div
+          className="kb-modal-backdrop kb-doc-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDokLihat(null);
+          }}
+        >
+          <div
+            className="adm-card kb-doc-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="kb-doc-title"
+          >
+            <div className="adm-row kb-doc-head">
+              <h2 id="kb-doc-title" className="adm-cardtitle kb-doc-title">
+                {dokLihat.nama}
+              </h2>
+              <div className="kb-doc-actions">
+                <button
+                  type="button"
+                  className="adm-btn small"
+                  onClick={() =>
+                    void unduhBerkas(
+                      dokLihat.url,
+                      /\.[a-z0-9]+$/i.test(dokLihat.nama)
+                        ? dokLihat.nama
+                        : namaBerkasDariUrl(dokLihat.url, "dokumen"),
+                    )
+                  }
+                >
+                  Download
+                </button>
+                <button
+                  type="button"
+                  className="adm-btn small ghost"
+                  onClick={() =>
+                    window.open(
+                      urlPreviewDokumen(dokLihat.url),
+                      "_blank",
+                      "noopener,noreferrer",
+                    )
+                  }
+                >
+                  Tab baru
+                </button>
+                <button
+                  type="button"
+                  className="adm-btn small ghost"
+                  autoFocus
+                  onClick={() => setDokLihat(null)}
+                >
+                  Tutup
+                </button>
+              </div>
+            </div>
+            <iframe
+              className="kb-doc-frame"
+              src={urlPreviewDokumen(dokLihat.url)}
+              title={`Dokumen ${dokLihat.nama}`}
+            />
+          </div>
+        </div>
+      )}
+
+      {fotoLihat && (
+        <div
+          className="kb-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Foto ${fotoLihat.judul}`}
+        >
+          <div className="kb-lightbox-bar">
+            <span className="kb-lightbox-title">{fotoLihat.judul}</span>
+            <div className="kb-lightbox-actions">
+              <div
+                className="kb-lightbox-zoomset"
+                role="group"
+                aria-label="Zoom foto"
+              >
+                <button
+                  type="button"
+                  className="kb-lightbox-btn"
+                  aria-label="Perkecil"
+                  disabled={fotoZoom <= 1}
+                  onClick={() => setFotoZoom((z) => Math.max(1, z - 0.5))}
+                >
+                  −
+                </button>
+                <span className="kb-lightbox-zoom" aria-live="polite">
+                  {Math.round(fotoZoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  className="kb-lightbox-btn"
+                  aria-label="Perbesar"
+                  disabled={fotoZoom >= 4}
+                  onClick={() => setFotoZoom((z) => Math.min(4, z + 0.5))}
+                >
+                  +
+                </button>
+              </div>
+              <button
+                type="button"
+                className="kb-lightbox-btn"
+                onClick={() =>
+                  void unduhBerkas(
+                    fotoLihat.downloadUrl,
+                    namaBerkasDariUrl(fotoLihat.downloadUrl, "foto.jpg"),
+                  )
+                }
+              >
+                Download
+              </button>
+              <button
+                type="button"
+                className="kb-lightbox-btn"
+                autoFocus
+                onClick={() => setFotoLihat(null)}
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+          <div
+            ref={lightboxBodyRef}
+            className="kb-lightbox-body"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setFotoLihat(null);
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={fotoLihat.url}
+              alt={`Foto ${fotoLihat.judul}`}
+              className="kb-lightbox-img"
+              referrerPolicy="no-referrer"
+              onDoubleClick={() => setFotoZoom((z) => (z === 1 ? 2 : 1))}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                const body = lightboxBodyRef.current;
+                if (!body || !img.naturalWidth || !img.naturalHeight) return;
+                const rect = body.getBoundingClientRect();
+                const skala = Math.min(
+                  (rect.width - 28) / img.naturalWidth,
+                  (rect.height - 28) / img.naturalHeight,
+                  1,
+                );
+                setFotoBase({
+                  w: Math.max(1, Math.round(img.naturalWidth * skala)),
+                  h: Math.max(1, Math.round(img.naturalHeight * skala)),
+                });
+              }}
+              style={
+                fotoBase
+                  ? {
+                      width: fotoBase.w * fotoZoom,
+                      height: fotoBase.h * fotoZoom,
+                      maxWidth: "none",
+                      maxHeight: "none",
+                    }
+                  : undefined
+              }
+            />
+          </div>
         </div>
       )}
     </div>
