@@ -1027,15 +1027,16 @@ export default function KanbanPage() {
       <header className="abs-hero abs-hero--compact kb-header">
         <div className="abs-hero-row kb-top-bar">
           <nav className="kb-nav-links" aria-label="Navigasi Kanban">
-            <Link className="abs-link" href="/">
+            <Link className="kb-nav-link" href="/">
               ← Web utama
             </Link>
-            <Link className="abs-link" href="/absen">
+            <Link className="kb-nav-link" href="/absen">
               Absensi
             </Link>
             {member.admin && (
-              <Link className="abs-link" href="/admin?tab=kanban">
-                Kelola Judul<span className="kb-admin-tag"> (Admin)</span>
+              <Link className="kb-nav-link" href="/admin?tab=kanban">
+                Kelola Judul
+                <span className="kb-admin-tag">Admin</span>
               </Link>
             )}
           </nav>
@@ -1443,6 +1444,7 @@ export default function KanbanPage() {
             const nextCol =
               colIdx < KANBAN_COLUMNS.length - 1 ? KANBAN_COLUMNS[colIdx + 1] : null;
             const isOver = dragOverCol === col.id;
+            const addDisabled = Boolean(filterSie) && !canEditSie(filterSie);
 
             return (
               <section
@@ -1477,8 +1479,17 @@ export default function KanbanPage() {
                       type="button"
                       className="kb-add-mini"
                       onClick={() => openNewForm(col.id)}
-                      title={`Tambah ke ${col.label}`}
-                      aria-label={`Tambah tugas ke ${col.label}`}
+                      disabled={addDisabled}
+                      title={
+                        addDisabled
+                          ? `Kamu bukan anggota ${filterSie}, tidak bisa menambah tugas di sie ini`
+                          : `Tambah ke ${col.label}`
+                      }
+                      aria-label={
+                        addDisabled
+                          ? `Tidak bisa menambah tugas ke ${filterSie}`
+                          : `Tambah tugas ke ${col.label}`
+                      }
                     >
                       +
                     </button>
@@ -1496,6 +1507,9 @@ export default function KanbanPage() {
                       const isDueSoon = dlStatus?.level === "soon";
                       const badgeStyle = task.sie ? sieColor(task.sie, sieList) : null;
                       const bisaEdit = canEditSie(task.sie);
+                      const readonlyReason = task.sie
+                        ? `Hanya anggota ${task.sie} yang bisa mengubah`
+                        : "Tugas ini hanya bisa dibaca";
 
                       return (
                         <article
@@ -1631,7 +1645,11 @@ export default function KanbanPage() {
                                   className="kb-icon-btn"
                                   disabled={!bisaEdit}
                                   onClick={() => void moveTask(task, prevCol.id)}
-                                  title={`Pindah ke ${prevCol.label}`}
+                                  title={
+                                    bisaEdit
+                                      ? `Pindah ke ${prevCol.label}`
+                                      : readonlyReason
+                                  }
                                 >
                                   ← {prevCol.label}
                                 </button>
@@ -1642,7 +1660,11 @@ export default function KanbanPage() {
                                   className="kb-icon-btn"
                                   disabled={!bisaEdit}
                                   onClick={() => void moveTask(task, nextCol.id)}
-                                  title={`Pindah ke ${nextCol.label}`}
+                                  title={
+                                    bisaEdit
+                                      ? `Pindah ke ${nextCol.label}`
+                                      : readonlyReason
+                                  }
                                 >
                                   {nextCol.label} →
                                 </button>
@@ -1654,6 +1676,7 @@ export default function KanbanPage() {
                                 className="kb-status-select"
                                 value={task.status}
                                 disabled={!bisaEdit}
+                                title={bisaEdit ? undefined : readonlyReason}
                                 aria-label={`Ubah status ${task.judul}`}
                                 onChange={(e) =>
                                   void moveTask(task, e.target.value as KanbanStatus)
@@ -1670,11 +1693,7 @@ export default function KanbanPage() {
                                   type="button"
                                   className="kb-text-btn"
                                   disabled={!bisaEdit}
-                                  title={
-                                    bisaEdit
-                                      ? undefined
-                                      : `Hanya anggota ${task.sie} yang bisa mengubah`
-                                  }
+                                  title={bisaEdit ? undefined : readonlyReason}
                                   onClick={() => openEditForm(task)}
                                 >
                                   Edit
@@ -1683,6 +1702,7 @@ export default function KanbanPage() {
                                   type="button"
                                   className="kb-text-btn is-danger"
                                   disabled={!bisaEdit}
+                                  title={bisaEdit ? undefined : readonlyReason}
                                   onClick={() => void removeTask(task)}
                                 >
                                   Hapus
