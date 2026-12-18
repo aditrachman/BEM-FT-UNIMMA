@@ -576,11 +576,11 @@ export default function AbsenPage() {
     <div className="abs-page">
       <div className="abs-hero abs-hero--compact">
         <div className="abs-hero-row">
-          <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
-            <Link className="abs-link" href="/">← Web utama</Link>
-            <Link className="abs-link" href="/kanban">Kanban</Link>
-          </div>
-          <button className="abs-link" type="button" onClick={() => signOut(auth!)}>
+          <nav className="kb-nav-links" aria-label="Navigasi Absensi">
+            <Link className="kb-nav-link" href="/">← Web utama</Link>
+            <Link className="kb-nav-link" href="/kanban">Kanban</Link>
+          </nav>
+          <button className="kb-logout-btn" type="button" onClick={() => signOut(auth!)}>
             Keluar
           </button>
         </div>
